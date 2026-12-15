@@ -208,7 +208,7 @@ def get_inbox():
 
     # Sort newest first
     live_messages.sort(key=lambda m: m.get("date") or "", reverse=True)
-    return jsonify(live_messages)
+    return jsonify(live_messages if isinstance(live_messages, list) else [])
 
 @app.get("/message/<msg_id>")
 def get_message(msg_id):
