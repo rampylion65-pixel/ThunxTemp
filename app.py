@@ -142,10 +142,10 @@ def sitemap():
     return xml, 200, {"Content-Type": "application/xml"}
 
 @app.get("/favicon.ico")
+@app.get("/favicon.svg")
 def favicon():
-    # Simple SVG favicon served as ico fallback
     svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0f172a"/><path d="M8 10h16v12H8z" fill="#22d3ee"/><path d="M8 10l8 6 8-6" fill="none" stroke="#a78bfa" stroke-width="2"/></svg>'''
-    return svg, 200, {"Content-Type": "image/svg+xml"}
+    return svg, 200, {"Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400"}
 
 @app.get("/inbox")
 def get_inbox():
