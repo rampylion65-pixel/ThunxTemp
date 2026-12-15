@@ -237,17 +237,33 @@ function addNewMessages(mails) {
 }
 
 async function viewMessage(id) {
-    const res = await fetch(`/message/${id}?mailbox=${encodeURIComponent(email)}`);
-    const msg = await res.json();
-    const body = msg.body?.html || `<pre>${msg.body?.text || 'No content'}</pre>`;
-    document.getElementById("detail").innerHTML = `
-        <div class="detail">
-            <button class="btn btn-secondary" onclick="document.getElementById('detail').innerHTML=''" style="float:right;">Close</button>
-            <h3 style="margin-bottom:0.5rem;">${msg.subject || 'No Subject'}</h3>
-            <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${msg.from} · ${msg.date}</p>
-            <div>${body}</div>
-        </div>
-    `;
+    try {
+        const res = await fetch(`/message/${id}?mailbox=${encodeURIComponent(email)}`);
+        const msg = await res.json();
+        let body = "";
+        if (msg.body && typeof msg.body === "object") {
+            body = msg.body.html || msg.body.text || "";
+        } else if (typeof msg.body === "string") {
+            body = msg.body;
+        } else if (msg.html) {
+            body = msg.html;
+        } else if (msg.text) {
+            body = msg.text;
+        }
+        if (!body) body = "<p style='color:#94a3b8;'>No content available for this message.</p>";
+        else if (!body.includes("<")) body = `<pre style="white-space:pre-wrap;font-family:inherit;">${body}</pre>`;
+
+        document.getElementById("detail").innerHTML = `
+            <div class="detail">
+                <button class="btn btn-secondary" onclick="document.getElementById('detail').innerHTML=''" style="float:right;">Close</button>
+                <h3 style="margin-bottom:0.5rem;">${msg.subject || '(no subject)'}</h3>
+                <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${msg.from || 'Unknown'} · ${msg.date || ''}</p>
+                <div>${body}</div>
+            </div>
+        `;
+    } catch (e) {
+        document.getElementById("detail").innerHTML = `<div class="detail">Failed to load message.</div>`;
+    }
 }
 
 function startAuto() {
