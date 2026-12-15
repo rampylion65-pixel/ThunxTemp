@@ -242,55 +242,77 @@ function addNewMessages(mails) {
     }
 }
 
+function findMessageContent(value, depth = 0) {
+    if (!value || depth > 5) return { html: "", text: "" };
+    if (typeof value === "string") return { html: "", text: value.trim() ? value : "" };
+    if (typeof value !== "object") return { html: "", text: "" };
+
+    const htmlKeys = ["html", "body_html", "html_body"];
+    const textKeys = ["text", "plain", "body_text", "text_body", "plain_text"];
+    for (const key of htmlKeys) {
+        if (typeof value[key] === "string" && value[key].trim()) return { html: value[key], text: "" };
+    }
+    for (const key of textKeys) {
+        if (typeof value[key] === "string" && value[key].trim()) return { html: "", text: value[key] };
+    }
+    for (const key of ["body", "content", "message", "data", "email"]) {
+        if (typeof value[key] === "string" && value[key].trim()) return { html: "", text: value[key] };
+        if (value[key] && typeof value[key] === "object") {
+            const found = findMessageContent(value[key], depth + 1);
+            if (found.html || found.text) return found;
+        }
+    }
+    // Some providers return content as a direct string.
+    if (typeof value.content === "string" && value.content.trim()) return { html: "", text: value.content };
+    return { html: "", text: "" };
+}
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
+}
+
 async function viewMessage(id, attempt = 1) {
     const detail = document.getElementById("detail");
     detail.innerHTML = `<div class="detail">Loading message...</div>`;
     try {
-        const res = await fetch(`/message/${id}?mailbox=${encodeURIComponent(email)}`);
-        if (res.status === 429 && attempt < 3) {
-            detail.innerHTML = `<div class="detail">Rate limited – retrying in 8 seconds...</div>`;
-            setTimeout(() => viewMessage(id, attempt + 1), 8000);
+        const res = await fetch(`/message/${encodeURIComponent(id)}?mailbox=${encodeURIComponent(email)}&attempt=${attempt}`);
+        if (res.status === 429 && attempt < 4) {
+            detail.innerHTML = `<div class="detail">Rate limited – retrying shortly...</div>`;
+            setTimeout(() => viewMessage(id, attempt + 1), 3000 * attempt);
             return;
         }
         if (!res.ok) throw new Error("HTTP " + res.status);
         const msg = await res.json();
+        const content = findMessageContent(msg);
 
-        let body = "";
-        const candidates = [
-            msg.body?.html, msg.body?.text,
-            msg.html, msg.text, msg.content
-        ];
-        for (const c of candidates) {
-            if (c && String(c).trim()) { body = String(c); break; }
-        }
-
-        let display = "";
-        if (body) {
-            display = body.includes("<") ? body : `<pre style="white-space:pre-wrap;font-family:inherit;">${body}</pre>`;
-        } else if (attempt < 2) {
-            detail.innerHTML = `<div class="detail">Body not ready – retrying...</div>`;
-            setTimeout(() => viewMessage(id, attempt + 1), 5000);
+        if (!content.html && !content.text && attempt < 4) {
+            detail.innerHTML = `<div class="detail">Email body is still being prepared – retrying...</div>`;
+            setTimeout(() => viewMessage(id, attempt + 1), 2500 * attempt);
             return;
-        } else {
-            display = `
-                <p style="color:#94a3b8;">No readable content found.</p>
-                <details style="margin-top:1rem;color:#64748b;font-size:0.8rem;">
-                    <summary>Raw response</summary>
-                    <pre style="white-space:pre-wrap;background:#0f172a;padding:0.75rem;border-radius:8px;margin-top:0.5rem;">${JSON.stringify(msg, null, 2)}</pre>
-                </details>
-            `;
         }
 
-        detail.innerHTML = `
-            <div class="detail">
-                <button class="btn btn-secondary" onclick="detail.innerHTML=''" style="float:right;">Close</button>
-                <h3 style="margin-bottom:0.5rem;">${msg.subject || '(no subject)'}</h3>
-                <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${msg.from || 'Unknown'} · ${msg.date || ''}</p>
-                <div>${display}</div>
-            </div>
-        `;
+        const subject = escapeHtml(msg.subject || "(no subject)");
+        const from = escapeHtml(msg.from || "Unknown");
+        const date = escapeHtml(msg.date || "");
+        let bodyMarkup = "";
+        if (content.html) {
+            // Sandboxed iframe prevents email HTML from executing scripts in the site.
+            bodyMarkup = `<iframe title="Email body" sandbox="" referrerpolicy="no-referrer" style="width:100%;min-height:320px;border:0;border-radius:8px;background:#fff;" srcdoc="${escapeHtml(content.html)}"></iframe>`;
+        } else if (content.text) {
+            bodyMarkup = `<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;">${escapeHtml(content.text)}</pre>`;
+        } else {
+            bodyMarkup = `<p style="color:#94a3b8;">The provider returned message details but no body content after several attempts. Please try again later.</p>`;
+        }
+
+        detail.innerHTML = `<div class="detail">
+            <button class="btn btn-secondary" id="closeMessage" style="float:right;">Close</button>
+            <h3 style="margin-bottom:0.5rem;">${subject}</h3>
+            <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${from} · ${date}</p>
+            <div>${bodyMarkup}</div>
+        </div>`;
+        document.getElementById("closeMessage").addEventListener("click", () => { detail.innerHTML = ""; });
     } catch (e) {
-        detail.innerHTML = `<div class="detail">Failed to load message: ${e.message}</div>`;
+        detail.innerHTML = `<div class="detail">Failed to load message: ${escapeHtml(e.message)}</div>`;
     }
 }
 
