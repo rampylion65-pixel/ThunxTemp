@@ -242,50 +242,98 @@ function addNewMessages(mails) {
     }
 }
 
+function findEmailBody(value, depth = 0) {
+    if (!value || typeof value !== "object" || depth > 6) return null;
+
+    const body = value.body;
+    if (typeof body === "string" && body.trim()) return { text: body };
+    if (body && typeof body === "object") {
+        const html = body.html || body.htmlBody || body.bodyHtml || body.body_html;
+        const text = body.text || body.plain || body.plain_text || body.bodyText || body.body_text;
+        if (typeof html === "string" && html.trim()) return { html, text: typeof text === "string" ? text : "" };
+        if (typeof text === "string" && text.trim()) return { text };
+        const nestedBody = findEmailBody(body, depth + 1);
+        if (nestedBody) return nestedBody;
+    }
+
+    for (const key of ["html", "htmlBody", "bodyHtml", "body_html"]) {
+        if (typeof value[key] === "string" && value[key].trim()) return { html: value[key] };
+    }
+    for (const key of ["text", "bodyText", "body_text", "plain", "plain_text", "content"]) {
+        if (typeof value[key] === "string" && value[key].trim()) return { text: value[key] };
+    }
+    for (const key of ["message", "data", "result", "item", "payload", "content"]) {
+        if (value[key] && typeof value[key] === "object") {
+            const found = findEmailBody(value[key], depth + 1);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+}
+
 async function viewMessage(id, attempt = 1) {
     const detail = document.getElementById("detail");
-    detail.innerHTML = `<div class="detail">Loading full message (attempt ${attempt})...</div>`;
+    detail.innerHTML = `<div class="detail">Loading full email...</div>`;
     try {
-        const res = await fetch(`/message/${id}?mailbox=${encodeURIComponent(email)}`);
-        if (res.status === 429) {
-            const wait = 22;
-            detail.innerHTML = `<div class="detail">Rate limited by Catchmail. Waiting ${wait} seconds then retrying...</div>`;
-            setTimeout(() => viewMessage(id, attempt + 1), wait * 1000);
+        const res = await fetch(`/message/${encodeURIComponent(id)}?mailbox=${encodeURIComponent(email)}`);
+        if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+            detail.innerHTML = `<div class="detail">Server busy – retrying (${attempt}/4)...</div>`;
+            setTimeout(() => viewMessage(id, attempt + 1), 3000 * attempt);
             return;
         }
         if (!res.ok) throw new Error("HTTP " + res.status);
         const msg = await res.json();
+        // Save the complete response; backend will not replace a full message with headers only.
+        fetch('/save', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({email, message: msg})
+        }).catch(err => console.warn("Message save failed:", err));
 
-        let body = "";
-        const candidates = [
-            msg.body?.html, msg.body?.text,
-            msg.html, msg.text
-        ];
-        for (const c of candidates) {
-            if (c && String(c).trim()) { body = String(c); break; }
-        }
-
+        const body = findEmailBody(msg);
         if (!body && attempt < 4) {
-            detail.innerHTML = `<div class="detail">Body not ready yet – retrying in 20 seconds (attempt ${attempt + 1})...</div>`;
-            setTimeout(() => viewMessage(id, attempt + 1), 20000);
+            detail.innerHTML = `<div class="detail">Email body is not ready – retrying (${attempt}/4)...</div>`;
+            setTimeout(() => viewMessage(id, attempt + 1), 2500 * attempt);
             return;
         }
 
-        let display = body
-            ? (body.includes("<") ? body : `<pre style="white-space:pre-wrap;font-family:inherit;">${body}</pre>`)
-            : `<p style="color:#94a3b8;">Still no body after retries. This message may be empty or Catchmail is heavily rate-limiting.</p>
-               <details style="margin-top:1rem;"><summary>Raw</summary><pre style="white-space:pre-wrap;font-size:0.75rem;">${JSON.stringify(msg, null, 2)}</pre></details>`;
-
+        const heading = escapeHtml(msg.subject || "(no subject)");
+        const sender = escapeHtml(msg.from || msg.sender || "Unknown");
+        const date = escapeHtml(msg.date || "");
         detail.innerHTML = `
             <div class="detail">
-                <button class="btn btn-secondary" onclick="detail.innerHTML=''" style="float:right;">Close</button>
-                <h3 style="margin-bottom:0.5rem;">${msg.subject || '(no subject)'}</h3>
-                <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${msg.from || 'Unknown'} · ${msg.date || ''}</p>
-                <div>${display}</div>
+                <button class="btn btn-secondary" id="closeEmailDetail" style="float:right;">Close</button>
+                <h3 style="margin-bottom:0.5rem;">${heading}</h3>
+                <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${sender} · ${date}</p>
+                <div id="emailBodyContent" style="background:#fff;color:#111827;border-radius:8px;overflow:hidden;min-height:120px;"></div>
+                ${!body ? `<p style="color:#94a3b8;margin-top:1rem;">Email body was not included by the mail provider. Please try again later.</p>` : ""}
             </div>
         `;
+        document.getElementById("closeEmailDetail").onclick = () => { detail.innerHTML = ""; };
+
+        const bodyBox = document.getElementById("emailBodyContent");
+        if (body && body.html) {
+            // Isolate email HTML so its styles cannot break the Workmail page.
+            const frame = document.createElement("iframe");
+            frame.title = "Email content";
+            frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+            frame.style.cssText = "display:block;width:100%;height:520px;border:0;background:#fff;";
+            frame.srcdoc = body.html;
+            bodyBox.appendChild(frame);
+        } else if (body && body.text) {
+            const pre = document.createElement("pre");
+            pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;padding:18px;margin:0;font:14px/1.6 Arial,sans-serif;color:#111827;";
+            pre.textContent = body.text;
+            bodyBox.appendChild(pre);
+        }
     } catch (e) {
-        detail.innerHTML = `<div class="detail">Failed to load message: ${e.message}</div>`;
+        detail.innerHTML = `<div class="detail">Failed to load message: ${escapeHtml(e.message)}</div>`;
     }
 }
 
