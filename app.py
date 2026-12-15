@@ -35,16 +35,102 @@ def init_db():
 def valid_email(value):
     return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", (value or "").strip()))
 
+def message_has_body(message):
+    """Return True only when a message contains usable body content."""
+    if not isinstance(message, dict):
+        return False
+    body = message.get("body")
+    if isinstance(body, str) and body.strip():
+        return True
+    if isinstance(body, dict) and any(
+        isinstance(body.get(k), str) and body.get(k).strip()
+        for k in ("html", "text", "content", "plain", "plain_text")
+    ):
+        return True
+    return any(
+        isinstance(message.get(k), str) and message.get(k).strip()
+        for k in ("html", "text", "content", "htmlBody", "bodyHtml", "bodyText", "body_html", "body_text")
+    )
+
+def _find_message_object(payload):
+    """Unwrap common API envelopes without discarding the original fields."""
+    if not isinstance(payload, dict):
+        return {}
+    current = payload
+    for key in ("message", "data", "result", "item"):
+        nested = current.get(key)
+        if isinstance(nested, dict):
+            # Prefer the nested object when it looks like the actual message.
+            if any(k in nested for k in ("id", "message_id", "body", "html", "text", "subject")):
+                current = nested
+                break
+    return current
+
+def _find_body(payload, depth=0):
+    """Find HTML/text body in common nested Catchmail response shapes."""
+    if depth > 5 or not isinstance(payload, dict):
+        return None
+    body = payload.get("body")
+    if isinstance(body, str) and body.strip():
+        return {"text": body}
+    if isinstance(body, dict):
+        html = next((body.get(k) for k in ("html", "htmlBody", "bodyHtml") if isinstance(body.get(k), str) and body.get(k).strip()), None)
+        txt = next((body.get(k) for k in ("text", "plain", "plain_text", "bodyText") if isinstance(body.get(k), str) and body.get(k).strip()), None)
+        if html or txt:
+            result = {}
+            if html: result["html"] = html
+            if txt: result["text"] = txt
+            return result
+        found = _find_body(body, depth + 1)
+        if found: return found
+    for key in ("html", "htmlBody", "bodyHtml", "body_html"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return {"html": value}
+    for key in ("text", "bodyText", "body_text", "plain", "plain_text", "content"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return {"text": value}
+    for key in ("message", "data", "result", "item", "payload", "content"):
+        nested = payload.get(key)
+        if isinstance(nested, dict):
+            found = _find_body(nested, depth + 1)
+            if found: return found
+    return None
+
 def save_message(email, message):
+    """Save full messages without allowing a metadata-only poll to overwrite them."""
     if not valid_email(email) or not isinstance(message, dict):
         return
-    mid = str(message.get("id") or message.get("message_id") or "")
+    normalized = dict(message)
+    body = _find_body(message)
+    if body and not message_has_body(normalized):
+        normalized["body"] = body
+    mid = str(normalized.get("id") or normalized.get("message_id") or "")
     if not mid:
-        mid = str(abs(hash(json.dumps(message, sort_keys=True, default=str))))
+        mid = str(abs(hash(json.dumps(normalized, sort_keys=True, default=str))))
+    encoded = json.dumps(normalized, ensure_ascii=False)
     with db() as conn:
-        conn.execute("INSERT OR REPLACE INTO saved_messages VALUES (?, ?, ?, ?)",
-            (email.lower(), mid, json.dumps(message, ensure_ascii=False),
-             datetime.now(timezone.utc).isoformat()))
+        row = conn.execute(
+            "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
+            (email.lower(), mid)
+        ).fetchone()
+        if row:
+            try:
+                old = json.loads(row["payload"])
+            except (TypeError, json.JSONDecodeError):
+                old = {}
+            # Keep the existing full body if the new poll only contains headers.
+            if message_has_body(old) and not message_has_body(normalized):
+                return
+            # If the API wraps the body deeper, preserve it in a canonical body field.
+            if body and not message_has_body(normalized):
+                normalized["body"] = body
+                encoded = json.dumps(normalized, ensure_ascii=False)
+        conn.execute(
+            "INSERT OR REPLACE INTO saved_messages VALUES (?, ?, ?, ?)",
+            (email.lower(), mid, encoded, datetime.now(timezone.utc).isoformat())
+        )
 
 def cached_inbox(email):
     with db() as conn:
@@ -213,7 +299,17 @@ def get_inbox():
                 if response.status_code != 429:
                     response.raise_for_status()
                     payload = response.json()
-                    live_messages = payload.get("messages", []) if isinstance(payload, dict) else []
+                    live_messages = []
+                    if isinstance(payload, dict):
+                        live_messages = payload.get("messages", [])
+                        if not isinstance(live_messages, list):
+                            live_messages = []
+                        if not live_messages:
+                            for envelope in ("data", "result", "mailbox"):
+                                nested = payload.get(envelope)
+                                if isinstance(nested, dict) and isinstance(nested.get("messages"), list):
+                                    live_messages = nested["messages"]
+                                    break
                     if not isinstance(live_messages, list):
                         live_messages = []
                     with db() as conn:
@@ -250,19 +346,22 @@ def get_message(msg_id):
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
 
-    # First check if we already have a full version saved
+    saved = None
     with db() as conn:
         row = conn.execute(
             "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
             (mailbox, msg_id)
         ).fetchone()
     if row:
-        saved = json.loads(row["payload"])
-        # If it already has a body, return it immediately
-        if isinstance(saved, dict) and (saved.get("body") or saved.get("html") or saved.get("text")):
+        try:
+            saved = json.loads(row["payload"])
+        except (TypeError, json.JSONDecodeError):
+            saved = None
+        if isinstance(saved, dict) and message_has_body(saved):
             return jsonify(saved)
 
-    # Try to fetch the full message
+    # Match the proven original.py flow: request Catchmail's message endpoint
+    # directly and return its JSON response, while unwrapping body envelopes safely.
     try:
         response = requests.get(
             f"{BASE_URL}/message/{msg_id}",
@@ -271,21 +370,31 @@ def get_message(msg_id):
             timeout=REQUEST_TIMEOUT
         )
         if response.status_code == 429:
-            # Rate limited — return what we have or a clear message
-            if row:
-                return jsonify(json.loads(row["payload"]))
-            return jsonify({"error": "Rate limited – try again in 20 seconds", "id": msg_id}), 429
+            if saved:
+                return jsonify(saved)
+            return jsonify({"error": "Rate limited – try again shortly", "id": msg_id}), 429
         response.raise_for_status()
-        msg = response.json()
-        if isinstance(msg, dict):
-            save_message(mailbox, msg)
-            return jsonify(msg)
+        payload = response.json()
+        if isinstance(payload, dict):
+            actual = dict(_find_message_object(payload))
+            body = _find_body(payload)
+            if body and not message_has_body(actual):
+                actual["body"] = body
+            # Preserve identifiers and useful envelope metadata if nested.
+            actual.setdefault("id", msg_id)
+            if not actual.get("from") and payload.get("from"):
+                actual["from"] = payload["from"]
+            if not actual.get("subject") and payload.get("subject"):
+                actual["subject"] = payload["subject"]
+            if not message_has_body(actual) and saved and message_has_body(saved):
+                actual["body"] = saved.get("body") or _find_body(saved)
+            save_message(mailbox, actual)
+            return jsonify(actual)
     except (requests.RequestException, ValueError) as exc:
         app.logger.warning("Full message fetch failed for %s: %s", msg_id, exc)
 
-    # Final fallback
-    if row:
-        return jsonify(json.loads(row["payload"]))
+    if saved:
+        return jsonify(saved)
     return jsonify({"error": "Message unavailable", "id": msg_id}), 502
 
 @app.post("/save")
