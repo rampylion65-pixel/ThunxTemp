@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: thunxtemp
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 2 --threads 4 --timeout 60
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DATA_DIR
+        value: /var/data
+      - key: CATCHMAIL_API_BASE
+        value: https://api.catchmail.io/api/v1
+    disk:
+      name: thunxtemp-data
+      mountPath: /var/data
+      sizeGB: 1
