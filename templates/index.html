@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}workmail.bond – Free Instant Temporary Email{% endblock %}
-{% block meta %}Create disposable email addresses instantly on workmail.bond. No signup required. Auto-refresh every 5 seconds. Perfect for OTPs, trials, and privacy.{% endblock %}
+{% block meta %}Create disposable email addresses instantly. Choose from 29 free premium domains. No signup. Auto-checks for new messages every 5 seconds.{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -17,17 +17,28 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 0.75rem;
+        animation: fadeIn 0.4s ease;
     }
     .copy-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
-    .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1rem 0; }
+    .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1rem 0; align-items: center; }
+    .controls input, .controls select {
+        padding: 0.7rem;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: #0f172a;
+        color: white;
+        font-family: inherit;
+    }
+    .controls select { min-width: 180px; cursor: pointer; }
     .mail-list { max-height: 480px; overflow-y: auto; }
     .mail-item {
         padding: 0.85rem 1rem;
         border-bottom: 1px solid var(--border);
         cursor: pointer;
-        transition: background 0.15s;
+        transition: background 0.2s, transform 0.2s;
+        animation: slideIn 0.35s ease;
     }
-    .mail-item:hover { background: rgba(34,211,238,0.06); }
+    .mail-item:hover { background: rgba(34,211,238,0.08); transform: translateX(4px); }
     .mail-item .from { font-weight: 600; }
     .mail-item .subject { color: var(--accent); }
     .mail-item .date { color: var(--muted); font-size: 0.8rem; float: right; }
@@ -37,18 +48,28 @@
         border-radius: 12px;
         padding: 1.25rem;
         margin-top: 1rem;
+        animation: fadeIn 0.3s ease;
     }
     .mode-toggle { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
     .rows { display: flex; flex-direction: column; gap: 0.75rem; }
     .row-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
+    .domains-note { background: rgba(34,211,238,0.08); border: 1px solid rgba(34,211,238,0.2); border-radius: 12px; padding: 0.75rem 1rem; margin: 1rem 0; font-size: 0.9rem; color: var(--accent); }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes slideIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    .pulse { animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="hero">
     <h1>Instant Temporary Email</h1>
-    <p>Create a disposable address on <strong>workmail.bond</strong> in one click. No signup. Auto-refresh every 5 seconds.</p>
-    <span class="badge">Privacy First · Fast Refresh · Custom Domain</span>
+    <p>Create a disposable address in one click. Choose from <strong>29 free premium domains</strong>. No signup. New messages appear automatically.</p>
+    <span class="badge">29 Premium Domains · Fast Refresh · Privacy First</span>
+</div>
+
+<div class="domains-note">
+    We offer 29 free premium domains — pick any one from the dropdown. Perfect for OTPs, trials, and keeping your real inbox clean.
 </div>
 
 <div class="card">
@@ -60,8 +81,9 @@
     <!-- Single Mode -->
     <div id="singleMode">
         <div class="controls">
-            <input type="text" id="prefix" value="user" placeholder="username" style="flex:1;padding:0.7rem;border-radius:10px;border:1px solid var(--border);background:#0f172a;color:white;">
-            <span style="align-self:center;color:var(--muted);">@ workmail.bond</span>
+            <input type="text" id="prefix" value="user" placeholder="username" style="flex:1;min-width:120px;">
+            <span style="color:var(--muted);">@</span>
+            <select id="domainSelect"></select>
             <button class="btn" onclick="generate()">Generate</button>
             <button class="btn btn-secondary" onclick="randomPrefix()">Random</button>
         </div>
@@ -69,17 +91,17 @@
             <span id="currentEmail">Click Generate to create an address</span>
             <span class="copy-btn" onclick="copyEmail()">Copy</span>
         </div>
-        <div style="margin:1rem 0;display:flex;gap:0.75rem;">
-            <button class="btn btn-secondary" onclick="refresh()">Refresh Now</button>
-            <span id="status" style="align-self:center;color:var(--muted);font-size:0.85rem;">Auto-refresh every 5s</span>
+        <div style="margin:1rem 0;display:flex;gap:0.75rem;align-items:center;">
+            <button class="btn btn-secondary" onclick="refresh()">Check Now</button>
+            <span id="status" class="pulse" style="color:var(--muted);font-size:0.85rem;">Auto-check every 5s</span>
         </div>
         <div class="mail-list" id="inbox"></div>
         <div id="detail"></div>
     </div>
 
-    <!-- Multi Mode (simplified) -->
+    <!-- Multi Mode -->
     <div id="multiMode" style="display:none;">
-        <p style="color:var(--muted);margin-bottom:1rem;">Watch up to 5 inboxes at once. Each refreshes automatically.</p>
+        <p style="color:var(--muted);margin-bottom:1rem;">Watch up to 5 inboxes at once (uses selected domain).</p>
         <div class="rows" id="multiRows"></div>
     </div>
 </div>
@@ -87,10 +109,55 @@
 
 {% block scripts %}
 <script>
-const DOMAIN = "workmail.bond";
+const DOMAINS = [
+    "workmail.bond",
+    "ubaymail.click",
+    "wizersteam.xyz",
+    "greenlandy.cfd",
+    "spotubez.best",
+    "whereyouare.lol",
+    "investincoin.beer",
+    "wondershare.click",
+    "ridein.beer",
+    "eatdrink.rest",
+    "powertoys.homes",
+    "shipwithus.xyz",
+    "yourmain.club",
+    "darkthunx.click",
+    "blackvip.lol",
+    "thunxshadow.xyz",
+    "zonemart.club",
+    "flipcarry.click",
+    "carewisely.biz",
+    "walkart.cfd",
+    "happyworkers.autos",
+    "treesgrow.homes",
+    "awesomstyle.quest",
+    "doordashi.baby",
+    "tigershows.xyz",
+    "researchteam.forum",
+    "teamwater.blog",
+    "seafood.pics",
+    "lionezz.monster",
+    "brandly.sbs"
+];
+
 let mode = "single";
 let email = "";
 let interval = null;
+let knownIds = new Set();
+
+function populateDomains() {
+    const sel = document.getElementById("domainSelect");
+    DOMAINS.forEach(d => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d;
+        sel.appendChild(opt);
+    });
+    sel.value = "workmail.bond";
+}
+populateDomains();
 
 function toggleMode() {
     mode = mode === "single" ? "multi" : "single";
@@ -102,14 +169,18 @@ function toggleMode() {
 
 function generate() {
     const prefix = document.getElementById("prefix").value.trim() || "user" + Math.floor(Math.random()*999);
-    email = prefix + "@" + DOMAIN;
+    const domain = document.getElementById("domainSelect").value;
+    email = prefix + "@" + domain;
     document.getElementById("currentEmail").textContent = email;
+    knownIds.clear();
+    document.getElementById("inbox").innerHTML = "";
+    document.getElementById("detail").innerHTML = "";
     refresh();
     startAuto();
 }
 
 function randomPrefix() {
-    const words = ["shadow","neon","void","pulse","ghost","nova","apex","zen","orbit","flux"];
+    const words = ["shadow","neon","void","pulse","ghost","nova","apex","zen","orbit","flux","thunx","kage"];
     document.getElementById("prefix").value = words[Math.floor(Math.random()*words.length)] + Math.floor(Math.random()*9999);
     generate();
 }
@@ -124,30 +195,45 @@ function copyEmail() {
 
 async function refresh() {
     if (!email) return;
-    document.getElementById("status").textContent = "Checking...";
+    document.getElementById("status").textContent = "Checking for new messages...";
     try {
         const res = await fetch(`/inbox?address=${encodeURIComponent(email)}`);
         const mails = await res.json();
-        renderInbox(mails);
-        document.getElementById("status").textContent = "Auto-refresh every 5s · Last check just now";
+        addNewMessages(mails || []);
+        document.getElementById("status").textContent = "Auto-check every 5s · Last check just now";
     } catch (e) {
-        document.getElementById("status").textContent = "Refresh failed – retrying";
+        document.getElementById("status").textContent = "Check failed – retrying";
     }
 }
 
-function renderInbox(mails) {
+function addNewMessages(mails) {
     const box = document.getElementById("inbox");
-    if (!mails || mails.length === 0) {
+    if (!mails.length && knownIds.size === 0) {
         box.innerHTML = '<div class="empty">📭 No emails yet. Send something to this address.</div>';
         return;
     }
-    box.innerHTML = mails.map(m => `
-        <div class="mail-item" onclick="viewMessage('${m.id}')">
+    // Remove empty placeholder if present
+    const empty = box.querySelector(".empty");
+    if (empty) empty.remove();
+
+    let added = 0;
+    mails.forEach(m => {
+        if (!m.id || knownIds.has(m.id)) return;
+        knownIds.add(m.id);
+        const item = document.createElement("div");
+        item.className = "mail-item";
+        item.onclick = () => viewMessage(m.id);
+        item.innerHTML = `
             <span class="date">${m.date ? new Date(m.date).toLocaleString() : ''}</span>
             <div class="from">${m.from || 'Unknown'}</div>
             <div class="subject">${m.subject || '(no subject)'}</div>
-        </div>
-    `).join("");
+        `;
+        box.prepend(item); // newest on top
+        added++;
+    });
+    if (added > 0) {
+        document.getElementById("status").textContent = `+${added} new message(s) · Auto-check every 5s`;
+    }
 }
 
 async function viewMessage(id) {
@@ -156,7 +242,7 @@ async function viewMessage(id) {
     const body = msg.body?.html || `<pre>${msg.body?.text || 'No content'}</pre>`;
     document.getElementById("detail").innerHTML = `
         <div class="detail">
-            <button class="btn btn-secondary" onclick="document.getElementById('detail').innerHTML=''; refresh();" style="float:right;">Close</button>
+            <button class="btn btn-secondary" onclick="document.getElementById('detail').innerHTML=''" style="float:right;">Close</button>
             <h3 style="margin-bottom:0.5rem;">${msg.subject || 'No Subject'}</h3>
             <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${msg.from} · ${msg.date}</p>
             <div>${body}</div>
@@ -169,20 +255,21 @@ function startAuto() {
     interval = setInterval(refresh, 5000);
 }
 
-// Multi mode (basic)
+// Multi mode
 let multi = [];
 function initMulti() {
-    multi = Array.from({length:5}, (_,i) => ({email: `box${i+1}@${DOMAIN}`, mails:[]}));
+    const domain = document.getElementById("domainSelect").value;
+    multi = Array.from({length:5}, (_,i) => ({email: `box${i+1}@${domain}`, mails:[]}));
     renderMulti();
     multi.forEach((m,i) => {
-        setInterval(() => refreshMulti(i), 5000 + i*400); // slight stagger
+        setInterval(() => refreshMulti(i), 5000 + i*500);
     });
 }
 function renderMulti() {
     document.getElementById("multiRows").innerHTML = multi.map((m,i) => `
         <div class="row-card">
             <strong>${m.email}</strong>
-            <button class="btn btn-secondary" style="margin-left:0.5rem;padding:0.3rem 0.7rem;" onclick="copyMulti(${i})">Copy</button>
+            <button class="btn btn-secondary" style="margin-left:0.5rem;padding:0.3rem 0.7rem;" onclick="navigator.clipboard.writeText('${m.email}')">Copy</button>
             <div id="minbox-${i}" style="margin-top:0.5rem;font-size:0.9rem;color:var(--muted);">Loading...</div>
         </div>
     `).join("");
@@ -192,9 +279,8 @@ async function refreshMulti(i) {
     const mails = await res.json();
     document.getElementById(`minbox-${i}`).textContent = mails.length ? `${mails.length} message(s)` : "Empty";
 }
-function copyMulti(i) { navigator.clipboard.writeText(multi[i].email); }
 
-// Auto start with a random address
-setTimeout(() => { randomPrefix(); }, 300);
+// Auto start
+setTimeout(randomPrefix, 400);
 </script>
 {% endblock %}
