@@ -93,7 +93,7 @@
         </div>
         <div style="margin:1rem 0;display:flex;gap:0.75rem;align-items:center;">
             <button class="btn btn-secondary" onclick="refresh()">Check Now</button>
-            <span id="status" class="pulse" style="color:var(--muted);font-size:0.85rem;">Auto-check every 10s</span>
+            <span id="status" class="pulse" style="color:var(--muted);font-size:0.85rem;">Auto-check every 25s</span>
         </div>
         <div class="mail-list" id="inbox"></div>
         <div id="detail"></div>
@@ -146,6 +146,9 @@ let mode = "single";
 let email = "";
 let interval = null;
 let knownIds = new Set();
+let inboxRefreshInFlight = false;
+let messageRequestInFlight = false;
+let multiTimers = [];
 
 function populateDomains() {
     const sel = document.getElementById("domainSelect");
@@ -164,7 +167,15 @@ function toggleMode() {
     document.getElementById("singleMode").style.display = mode === "single" ? "block" : "none";
     document.getElementById("multiMode").style.display = mode === "multi" ? "block" : "none";
     document.getElementById("modeBtn").textContent = mode === "single" ? "Switch to Multi" : "Switch to Single";
-    if (mode === "multi") initMulti();
+    if (mode === "multi") {
+        if (interval) clearInterval(interval);
+        interval = null;
+        initMulti();
+    } else {
+        multiTimers.forEach(timer => { clearTimeout(timer); clearInterval(timer); });
+        multiTimers = [];
+        startAuto();
+    }
 }
 
 function generate() {
@@ -194,8 +205,9 @@ function copyEmail() {
 }
 
 async function refresh() {
-    if (!email) return;
-    document.getElementById("status").textContent = "Checking for new messages...";
+    if (!email || inboxRefreshInFlight || mode !== "single") return;
+    inboxRefreshInFlight = true;
+    document.getElementById("status").textContent = "Checking inbox (rate-limit safe)...";
     try {
         const res = await fetch(`/inbox?address=${encodeURIComponent(email)}`);
         if (!res.ok) {
@@ -205,10 +217,12 @@ async function refresh() {
         const mails = await res.json();
         addNewMessages(Array.isArray(mails) ? mails : []);
         const count = Array.isArray(mails) ? mails.length : 0;
-        document.getElementById("status").textContent = `Auto-check every 10s · ${count} message(s) · Last check just now`;
+        document.getElementById("status").textContent = `Auto-check every 25s · ${count} message(s)`;
     } catch (e) {
-        document.getElementById("status").textContent = `Check failed: ${e.message} – retrying`;
+        document.getElementById("status").textContent = `Check failed: ${e.message}`;
         console.error("Inbox check error:", e);
+    } finally {
+        inboxRefreshInFlight = false;
     }
 }
 
@@ -238,7 +252,7 @@ function addNewMessages(mails) {
         added++;
     });
     if (added > 0) {
-        document.getElementById("status").textContent = `+${added} new message(s) · Auto-check every 10s`;
+        document.getElementById("status").textContent = `+${added} new message(s) · Auto-check every 25s`;
     }
 }
 
@@ -277,19 +291,30 @@ function escapeHtml(value) {
     }[ch]));
 }
 
-async function viewMessage(id, attempt = 1) {
+async function viewMessage(id, retryCount = 0) {
+    if (messageRequestInFlight) return;
+    messageRequestInFlight = true;
     const detail = document.getElementById("detail");
     detail.innerHTML = `<div class="detail">Loading full email...</div>`;
     try {
         const res = await fetch(`/message/${encodeURIComponent(id)}?mailbox=${encodeURIComponent(email)}`);
-        if ((res.status === 429 || res.status >= 500) && attempt < 4) {
-            detail.innerHTML = `<div class="detail">Server busy – retrying (${attempt}/4)...</div>`;
-            setTimeout(() => viewMessage(id, attempt + 1), 3000 * attempt);
+
+        if (res.status === 429) {
+            const data = await res.json().catch(() => ({}));
+            const wait = Math.max(1, Number(res.headers.get("Retry-After") || data.retry_after || 22));
+            if (retryCount < 1) {
+                detail.innerHTML = `<div class="detail">Catchmail rate limit active. Waiting ${wait} seconds before one safe retry...</div>`;
+                messageRequestInFlight = false;
+                setTimeout(() => viewMessage(id, retryCount + 1), (wait + 1) * 1000);
+                return;
+            }
+            detail.innerHTML = `<div class="detail">Catchmail is still rate-limiting requests. Please wait ${wait} seconds, then click the email again.</div>`;
             return;
         }
+
         if (!res.ok) throw new Error("HTTP " + res.status);
         const msg = await res.json();
-        // Save the complete response; backend will not replace a full message with headers only.
+
         fetch('/save', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -297,12 +322,6 @@ async function viewMessage(id, attempt = 1) {
         }).catch(err => console.warn("Message save failed:", err));
 
         const body = findEmailBody(msg);
-        if (!body && attempt < 4) {
-            detail.innerHTML = `<div class="detail">Email body is not ready – retrying (${attempt}/4)...</div>`;
-            setTimeout(() => viewMessage(id, attempt + 1), 2500 * attempt);
-            return;
-        }
-
         const heading = escapeHtml(msg.subject || "(no subject)");
         const sender = escapeHtml(msg.from || msg.sender || "Unknown");
         const date = escapeHtml(msg.date || "");
@@ -312,21 +331,25 @@ async function viewMessage(id, attempt = 1) {
                 <h3 style="margin-bottom:0.5rem;">${heading}</h3>
                 <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${sender} · ${date}</p>
                 <div id="emailBodyContent" style="background:#fff;color:#111827;border-radius:8px;overflow:hidden;min-height:120px;"></div>
-                ${!body ? `<p style="color:#94a3b8;margin-top:1rem;">Email body was not included by the mail provider. Please try again later.</p>` : ""}
+                ${!body ? `<div style="color:#94a3b8;margin-top:1rem;">The provider returned the email headers but no body in this response. Wait for the Catchmail cooldown, then try again.</div><button class="btn btn-secondary" id="retryEmailBody" style="margin-top:0.75rem;">Try loading body again</button>` : ""}
             </div>
         `;
         document.getElementById("closeEmailDetail").onclick = () => { detail.innerHTML = ""; };
 
+        if (!body) {
+            document.getElementById("retryEmailBody").onclick = () => viewMessage(id);
+            return;
+        }
+
         const bodyBox = document.getElementById("emailBodyContent");
-        if (body && body.html) {
-            // Isolate email HTML so its styles cannot break the Workmail page.
+        if (body.html) {
             const frame = document.createElement("iframe");
             frame.title = "Email content";
             frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
             frame.style.cssText = "display:block;width:100%;height:520px;border:0;background:#fff;";
             frame.srcdoc = body.html;
             bodyBox.appendChild(frame);
-        } else if (body && body.text) {
+        } else if (body.text) {
             const pre = document.createElement("pre");
             pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;padding:18px;margin:0;font:14px/1.6 Arial,sans-serif;color:#111827;";
             pre.textContent = body.text;
@@ -334,22 +357,33 @@ async function viewMessage(id, attempt = 1) {
         }
     } catch (e) {
         detail.innerHTML = `<div class="detail">Failed to load message: ${escapeHtml(e.message)}</div>`;
+    } finally {
+        messageRequestInFlight = false;
     }
 }
 
 function startAuto() {
     if (interval) clearInterval(interval);
-    interval = setInterval(refresh, 10000); // 10s to reduce Catchmail rate limits
+    if (mode !== "single") return;
+    interval = setInterval(refresh, 25000);
 }
 
 // Multi mode
 let multi = [];
 function initMulti() {
+    multiTimers.forEach(timer => { clearTimeout(timer); clearInterval(timer); });
+    multiTimers = [];
     const domain = document.getElementById("domainSelect").value;
     multi = Array.from({length:5}, (_,i) => ({email: `box${i+1}@${domain}`, mails:[]}));
     renderMulti();
+    // Stagger five inboxes so multi-view never sends simultaneous upstream refreshes.
     multi.forEach((m,i) => {
-        setInterval(() => refreshMulti(i), 5000 + i*500);
+        const initial = setTimeout(() => {
+            refreshMulti(i);
+            const repeating = setInterval(() => refreshMulti(i), 125000);
+            multiTimers.push(repeating);
+        }, i * 25000);
+        multiTimers.push(initial);
     });
 }
 function renderMulti() {
@@ -362,9 +396,15 @@ function renderMulti() {
     `).join("");
 }
 async function refreshMulti(i) {
-    const res = await fetch(`/inbox?address=${encodeURIComponent(multi[i].email)}`);
-    const mails = await res.json();
-    document.getElementById(`minbox-${i}`).textContent = mails.length ? `${mails.length} message(s)` : "Empty";
+    try {
+        const res = await fetch(`/inbox?address=${encodeURIComponent(multi[i].email)}`);
+        const mails = await res.json();
+        const target = document.getElementById(`minbox-${i}`);
+        if (target) target.textContent = Array.isArray(mails) && mails.length ? `${mails.length} message(s)` : "Empty";
+    } catch (e) {
+        const target = document.getElementById(`minbox-${i}`);
+        if (target) target.textContent = "Temporarily unavailable";
+    }
 }
 
 // Auto start

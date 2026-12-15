@@ -16,8 +16,10 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "/var/data" if os.environ.get("RENDER
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "workmail.sqlite3"
 
-# Rate-limit friendly cache window (seconds)
-CACHE_TTL = 5 if API_KEY else 18
+# Catchmail's observed limit is 1 upstream request per 20 seconds.
+# Keep a safety margin and share the throttle across inbox + message requests.
+UPSTREAM_MIN_INTERVAL = max(22, int(os.environ.get("UPSTREAM_MIN_INTERVAL", "22")))
+CACHE_TTL = max(25, int(os.environ.get("INBOX_CACHE_TTL", "25")))
 
 def db():
     conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -31,6 +33,11 @@ def init_db():
             saved_at TEXT NOT NULL, PRIMARY KEY (email, message_id))""")
         conn.execute("""CREATE TABLE IF NOT EXISTS inbox_cache (
             email TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS upstream_throttle (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            last_request_at REAL NOT NULL DEFAULT 0,
+            blocked_until REAL NOT NULL DEFAULT 0)""")
+        conn.execute("INSERT OR IGNORE INTO upstream_throttle (id, last_request_at, blocked_until) VALUES (1, 0, 0)")
 
 def valid_email(value):
     return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", (value or "").strip()))
@@ -148,6 +155,50 @@ def headers():
         h["X-API-Key"] = API_KEY
     return h
 
+def reserve_upstream_slot():
+    """Atomically reserve one Catchmail request slot across all app workers."""
+    now = datetime.now(timezone.utc).timestamp()
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT last_request_at, blocked_until FROM upstream_throttle WHERE id=1"
+        ).fetchone()
+        last_request_at = float(row["last_request_at"] or 0) if row else 0
+        blocked_until = float(row["blocked_until"] or 0) if row else 0
+        next_allowed = max(last_request_at + UPSTREAM_MIN_INTERVAL, blocked_until)
+        wait = max(0, next_allowed - now)
+        if wait > 0:
+            conn.rollback()
+            return int(wait + 0.999)
+        conn.execute(
+            "UPDATE upstream_throttle SET last_request_at=?, blocked_until=0 WHERE id=1",
+            (now,)
+        )
+        conn.commit()
+    return 0
+
+def mark_upstream_rate_limited(response=None):
+    """Remember a provider 429 so every worker respects its cooldown."""
+    retry_after = UPSTREAM_MIN_INTERVAL
+    if response is not None:
+        raw = response.headers.get("Retry-After")
+        if raw:
+            try:
+                retry_after = max(retry_after, int(float(raw)))
+            except (TypeError, ValueError):
+                pass
+        try:
+            detail = response.json().get("detail", "")
+            match = re.search(r"(\d+)\s*second", str(detail), re.I)
+            if match:
+                retry_after = max(retry_after, int(match.group(1)))
+        except (ValueError, AttributeError):
+            pass
+    until = datetime.now(timezone.utc).timestamp() + retry_after
+    with db() as conn:
+        conn.execute("UPDATE upstream_throttle SET blocked_until=? WHERE id=1", (until,))
+    return retry_after
+
 def cleanup_old_messages():
     """Delete messages older than 20 days."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
@@ -257,10 +308,13 @@ def favicon():
 
 @app.get("/debug/inbox")
 def debug_inbox():
-    """Temporary debug endpoint – shows raw Catchmail response."""
+    """Rate-limit-aware diagnostic endpoint."""
     address = (request.args.get("address") or "").strip().lower()
     if not valid_email(address):
         return jsonify({"error": "valid address required"}), 400
+    wait = reserve_upstream_slot()
+    if wait:
+        return jsonify({"error": "Catchmail cooldown active", "retry_after": wait}), 429, {"Retry-After": str(wait)}
     try:
         r = requests.get(
             f"{BASE_URL}/mailbox",
@@ -268,13 +322,18 @@ def debug_inbox():
             headers=headers(),
             timeout=REQUEST_TIMEOUT
         )
+        if r.status_code == 429:
+            wait = mark_upstream_rate_limited(r)
+            return jsonify({"error": "Catchmail rate limit reached", "retry_after": wait}), 429, {"Retry-After": str(wait)}
+        r.raise_for_status()
         return jsonify({
             "status_code": r.status_code,
-            "headers": dict(r.headers),
             "body": r.json() if r.headers.get("content-type", "").startswith("application/json") else r.text[:2000]
         })
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except (requests.RequestException, ValueError) as e:
+        app.logger.warning("Catchmail debug request failed: %s", e)
+        return jsonify({"error": "Catchmail request failed"}), 502
+
 
 @app.get("/inbox")
 def get_inbox():
@@ -288,57 +347,69 @@ def get_inbox():
         now = datetime.now(timezone.utc)
         live_messages = cached if isinstance(cached, list) else []
 
-        if not updated or (now - updated) >= timedelta(seconds=CACHE_TTL):
-            try:
-                response = requests.get(
-                    f"{BASE_URL}/mailbox",
-                    params={"address": address},
-                    headers=headers(),
-                    timeout=REQUEST_TIMEOUT
-                )
-                if response.status_code != 429:
-                    response.raise_for_status()
-                    payload = response.json()
-                    live_messages = []
-                    if isinstance(payload, dict):
-                        live_messages = payload.get("messages", [])
+        cache_is_stale = (
+            not updated or
+            (now - updated) >= timedelta(seconds=CACHE_TTL)
+        )
+        if cache_is_stale:
+            wait = reserve_upstream_slot()
+            if not wait:
+                try:
+                    response = requests.get(
+                        f"{BASE_URL}/mailbox",
+                        params={"address": address},
+                        headers=headers(),
+                        timeout=REQUEST_TIMEOUT
+                    )
+                    if response.status_code == 429:
+                        mark_upstream_rate_limited(response)
+                    else:
+                        response.raise_for_status()
+                        payload = response.json()
+                        live_messages = []
+                        if isinstance(payload, dict):
+                            live_messages = payload.get("messages", [])
+                            if not isinstance(live_messages, list):
+                                live_messages = []
+                            if not live_messages:
+                                for envelope in ("data", "result", "mailbox"):
+                                    nested = payload.get(envelope)
+                                    if isinstance(nested, dict) and isinstance(nested.get("messages"), list):
+                                        live_messages = nested["messages"]
+                                        break
                         if not isinstance(live_messages, list):
                             live_messages = []
-                        if not live_messages:
-                            for envelope in ("data", "result", "mailbox"):
-                                nested = payload.get(envelope)
-                                if isinstance(nested, dict) and isinstance(nested.get("messages"), list):
-                                    live_messages = nested["messages"]
-                                    break
-                    if not isinstance(live_messages, list):
-                        live_messages = []
-                    with db() as conn:
-                        conn.execute("INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
-                            (address, json.dumps(live_messages, ensure_ascii=False), now.isoformat()))
-                    for msg in live_messages:
-                        if isinstance(msg, dict):
-                            save_message(address, msg)
-            except (requests.RequestException, ValueError) as exc:
-                app.logger.warning("Catchmail inbox request failed: %s", exc)
+                        with db() as conn:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
+                                (address, json.dumps(live_messages, ensure_ascii=False), now.isoformat())
+                            )
+                        for msg in live_messages:
+                            if isinstance(msg, dict):
+                                save_message(address, msg)
+                except (requests.RequestException, ValueError) as exc:
+                    app.logger.warning("Catchmail inbox request failed: %s", exc)
+            # If the global slot is occupied, serve the last cached inbox.
+            # Never fire a second upstream request just to refresh this response.
 
-        # Merge with long-term saved messages (last 20 days)
         saved = get_saved_messages(address)
         seen = {str(m.get("id")) for m in live_messages if isinstance(m, dict) and m.get("id")}
-        for s in saved:
-            if isinstance(s, dict):
-                sid = str(s.get("id") or "")
+        for item in saved:
+            if isinstance(item, dict):
+                sid = str(item.get("id") or "")
                 if sid and sid not in seen:
-                    live_messages.append(s)
+                    live_messages.append(item)
                     seen.add(sid)
 
-        # Sort newest first (safe)
-        def sort_key(m):
-            return str(m.get("date") or "") if isinstance(m, dict) else ""
-        live_messages.sort(key=sort_key, reverse=True)
+        live_messages.sort(
+            key=lambda m: str(m.get("date") or "") if isinstance(m, dict) else "",
+            reverse=True
+        )
         return jsonify(live_messages)
-    except Exception as e:
+    except Exception:
         app.logger.exception("Inbox endpoint crashed")
-        return jsonify([]), 200  # never 500 to the frontend
+        return jsonify([]), 200
+
 
 @app.get("/message/<msg_id>")
 def get_message(msg_id):
@@ -346,8 +417,6 @@ def get_message(msg_id):
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
 
-    # Read cache only as a fallback. Inbox cache entries may contain headers
-    # only, so they must never short-circuit a live full-message request.
     saved = None
     with db() as conn:
         row = conn.execute(
@@ -360,13 +429,36 @@ def get_message(msg_id):
         except (TypeError, json.JSONDecodeError):
             saved = None
 
+    # A previously fetched full body is served locally without consuming API quota.
+    if isinstance(saved, dict) and message_has_body(saved):
+        return jsonify(saved)
+
+    wait = reserve_upstream_slot()
+    if wait:
+        return jsonify({
+            "error": "Catchmail cooldown active",
+            "retry_after": wait,
+            "message": "Please wait before requesting this email again."
+        }), 429, {"Retry-After": str(wait)}
+
     try:
-        # Match the proven original.py request exactly.
         response = requests.get(
-            f"https://api.catchmail.io/api/v1/message/{msg_id}",
+            f"{BASE_URL}/message/{msg_id}",
             params={"mailbox": mailbox},
-            timeout=10
+            headers=headers(),
+            timeout=REQUEST_TIMEOUT
         )
+        if response.status_code == 429:
+            wait = mark_upstream_rate_limited(response)
+            # If an older complete body exists, prefer it over an upstream 429.
+            if isinstance(saved, dict) and message_has_body(saved):
+                return jsonify(saved)
+            return jsonify({
+                "error": "Catchmail rate limit reached",
+                "retry_after": wait,
+                "message": "Catchmail allows only one request every 20 seconds."
+            }), 429, {"Retry-After": str(wait)}
+
         response.raise_for_status()
         payload = response.json()
 
@@ -378,25 +470,22 @@ def get_message(msg_id):
             actual.setdefault("id", msg_id)
             actual.setdefault("mailbox", mailbox)
 
-            # Return and save the live full message whenever its body exists.
             if message_has_body(actual):
                 save_message(mailbox, actual)
-                return jsonify(actual)
-
-            # Only fall back to a cached record if it has an actual body.
-            if isinstance(saved, dict) and message_has_body(saved):
-                return jsonify(saved)
+            else:
+                # Save metadata only as fallback, preserving any older full body.
+                save_message(mailbox, actual)
+                actual["body_pending"] = True
             return jsonify(actual)
 
-        if isinstance(payload, list):
-            return jsonify(payload)
+        return jsonify({"error": "Unexpected Catchmail response", "id": msg_id}), 502
 
     except (requests.RequestException, ValueError) as exc:
         app.logger.warning("Catchmail full-message request failed for %s: %s", msg_id, exc)
+        if isinstance(saved, dict):
+            return jsonify(saved)
+        return jsonify({"error": "Message unavailable", "id": msg_id}), 502
 
-    if isinstance(saved, dict):
-        return jsonify(saved)
-    return jsonify({"error": "Message unavailable", "id": msg_id}), 502
 
 @app.post("/save")
 def save():
