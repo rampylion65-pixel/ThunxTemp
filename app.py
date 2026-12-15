@@ -169,6 +169,27 @@ def favicon():
     svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0f172a"/><path d="M8 10h16v12H8z" fill="#22d3ee"/><path d="M8 10l8 6 8-6" fill="none" stroke="#a78bfa" stroke-width="2"/></svg>'''
     return svg, 200, {"Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400"}
 
+@app.get("/debug/inbox")
+def debug_inbox():
+    """Temporary debug endpoint – shows raw Catchmail response."""
+    address = (request.args.get("address") or "").strip().lower()
+    if not valid_email(address):
+        return jsonify({"error": "valid address required"}), 400
+    try:
+        r = requests.get(
+            f"{BASE_URL}/mailbox",
+            params={"address": address},
+            headers=headers(),
+            timeout=REQUEST_TIMEOUT
+        )
+        return jsonify({
+            "status_code": r.status_code,
+            "headers": dict(r.headers),
+            "body": r.json() if r.headers.get("content-type", "").startswith("application/json") else r.text[:2000]
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.get("/inbox")
 def get_inbox():
     try:
@@ -229,6 +250,19 @@ def get_message(msg_id):
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
 
+    # First check if we already have a full version saved
+    with db() as conn:
+        row = conn.execute(
+            "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
+            (mailbox, msg_id)
+        ).fetchone()
+    if row:
+        saved = json.loads(row["payload"])
+        # If it already has a body, return it immediately
+        if isinstance(saved, dict) and (saved.get("body") or saved.get("html") or saved.get("text")):
+            return jsonify(saved)
+
+    # Try to fetch the full message
     try:
         response = requests.get(
             f"{BASE_URL}/message/{msg_id}",
@@ -237,22 +271,19 @@ def get_message(msg_id):
             timeout=REQUEST_TIMEOUT
         )
         if response.status_code == 429:
-            raise requests.RequestException("Rate limited")
+            # Rate limited — return what we have or a clear message
+            if row:
+                return jsonify(json.loads(row["payload"]))
+            return jsonify({"error": "Rate limited – try again in 20 seconds", "id": msg_id}), 429
         response.raise_for_status()
         msg = response.json()
         if isinstance(msg, dict):
-            # Prefer saving full message
             save_message(mailbox, msg)
             return jsonify(msg)
     except (requests.RequestException, ValueError) as exc:
-        app.logger.warning("Catchmail full message request failed for %s: %s", msg_id, exc)
+        app.logger.warning("Full message fetch failed for %s: %s", msg_id, exc)
 
-    # Fallback to any previously saved version
-    with db() as conn:
-        row = conn.execute(
-            "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
-            (mailbox, msg_id)
-        ).fetchone()
+    # Final fallback
     if row:
         return jsonify(json.loads(row["payload"]))
     return jsonify({"error": "Message unavailable", "id": msg_id}), 502
