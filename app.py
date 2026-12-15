@@ -35,16 +35,59 @@ def init_db():
 def valid_email(value):
     return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", (value or "").strip()))
 
+def message_has_body(message):
+    """Recognize Catchmail body fields, including wrapped API responses."""
+    if not isinstance(message, dict):
+        return False
+    for key in ("body", "html", "text", "body_html", "body_text", "html_body", "text_body", "plain"):
+        value = message.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+        if isinstance(value, dict) and any(
+            isinstance(value.get(k), str) and value.get(k).strip()
+            for k in ("html", "text", "plain", "content")
+        ):
+            return True
+    for key in ("message", "data", "email"):
+        if isinstance(message.get(key), dict) and message_has_body(message[key]):
+            return True
+    return False
+
+def unwrap_message(payload):
+    """Unwrap common {message: ...}/{data: ...} API response envelopes."""
+    current = payload
+    for _ in range(3):
+        if not isinstance(current, dict):
+            break
+        nested = next((current.get(k) for k in ("message", "data", "email")
+                       if isinstance(current.get(k), dict)), None)
+        if nested is None:
+            break
+        current = nested
+    return current
+
 def save_message(email, message):
     if not valid_email(email) or not isinstance(message, dict):
         return
     mid = str(message.get("id") or message.get("message_id") or "")
     if not mid:
         mid = str(abs(hash(json.dumps(message, sort_keys=True, default=str))))
+    payload = json.dumps(message, ensure_ascii=False)
     with db() as conn:
+        existing = conn.execute(
+            "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
+            (email.lower(), mid)
+        ).fetchone()
+        if existing:
+            try:
+                previous = json.loads(existing["payload"])
+            except (TypeError, ValueError):
+                previous = {}
+            # A metadata-only refresh must never erase an already fetched body.
+            if message_has_body(previous) and not message_has_body(message):
+                return
         conn.execute("INSERT OR REPLACE INTO saved_messages VALUES (?, ?, ?, ?)",
-            (email.lower(), mid, json.dumps(message, ensure_ascii=False),
-             datetime.now(timezone.utc).isoformat()))
+            (email.lower(), mid, payload, datetime.now(timezone.utc).isoformat()))
 
 def cached_inbox(email):
     with db() as conn:
@@ -250,19 +293,21 @@ def get_message(msg_id):
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
 
-    # First check if we already have a full version saved
     with db() as conn:
         row = conn.execute(
             "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
             (mailbox, msg_id)
         ).fetchone()
+    saved = {}
     if row:
-        saved = json.loads(row["payload"])
-        # If it already has a body, return it immediately
-        if isinstance(saved, dict) and (saved.get("body") or saved.get("html") or saved.get("text")):
-            return jsonify(saved)
+        try:
+            saved = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            saved = {}
+    if message_has_body(saved):
+        return jsonify(unwrap_message(saved))
 
-    # Try to fetch the full message
+    # Always request the detail endpoint for metadata-only list entries.
     try:
         response = requests.get(
             f"{BASE_URL}/message/{msg_id}",
@@ -271,21 +316,25 @@ def get_message(msg_id):
             timeout=REQUEST_TIMEOUT
         )
         if response.status_code == 429:
-            # Rate limited — return what we have or a clear message
-            if row:
-                return jsonify(json.loads(row["payload"]))
-            return jsonify({"error": "Rate limited – try again in 20 seconds", "id": msg_id}), 429
+            if saved:
+                return jsonify(unwrap_message(saved)), 200
+            return jsonify({"error": "Rate limited – please retry shortly", "id": msg_id}), 429
         response.raise_for_status()
-        msg = response.json()
+        payload = response.json()
+        msg = unwrap_message(payload)
         if isinstance(msg, dict):
-            save_message(mailbox, msg)
+            if not msg.get("id"):
+                msg["id"] = msg_id
+            if not msg.get("mailbox"):
+                msg["mailbox"] = mailbox
+            if message_has_body(msg):
+                save_message(mailbox, msg)
             return jsonify(msg)
     except (requests.RequestException, ValueError) as exc:
         app.logger.warning("Full message fetch failed for %s: %s", msg_id, exc)
 
-    # Final fallback
-    if row:
-        return jsonify(json.loads(row["payload"]))
+    if saved:
+        return jsonify(unwrap_message(saved)), 200
     return jsonify({"error": "Message unavailable", "id": msg_id}), 502
 
 @app.post("/save")
