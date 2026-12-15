@@ -123,6 +123,30 @@ def privacy():
 def health():
     return jsonify({"status": "ok", "domain": "workmail.bond", "api_key": bool(API_KEY), "cache_ttl": CACHE_TTL})
 
+@app.get("/robots.txt")
+def robots():
+    return """User-agent: *
+Allow: /
+Sitemap: https://workmail.bond/sitemap.xml
+""", 200, {"Content-Type": "text/plain"}
+
+@app.get("/sitemap.xml")
+def sitemap():
+    urls = [
+        "/", "/founder", "/blog", "/about", "/disclaimer", "/privacy"
+    ] + [f"/blog/{p['slug']}" for p in BLOG_POSTS]
+    xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    for u in urls:
+        xml += f"  <url><loc>https://workmail.bond{u}</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>\n"
+    xml += "</urlset>"
+    return xml, 200, {"Content-Type": "application/xml"}
+
+@app.get("/favicon.ico")
+def favicon():
+    # Simple SVG favicon served as ico fallback
+    svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0f172a"/><path d="M8 10h16v12H8z" fill="#22d3ee"/><path d="M8 10l8 6 8-6" fill="none" stroke="#a78bfa" stroke-width="2"/></svg>'''
+    return svg, 200, {"Content-Type": "image/svg+xml"}
+
 @app.get("/inbox")
 def get_inbox():
     address = (request.args.get("address") or "").strip().lower()
