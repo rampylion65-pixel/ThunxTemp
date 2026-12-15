@@ -56,6 +56,12 @@ def cached_inbox(email):
     except (TypeError, json.JSONDecodeError, ValueError):
         return [], None
 
+def headers():
+    h = {"User-Agent": "WorkMail.bond/1.0"}
+    if API_KEY:
+        h["X-API-Key"] = API_KEY
+    return h
+
 def cleanup_old_messages():
     """Delete messages older than 20 days."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
@@ -165,50 +171,57 @@ def favicon():
 
 @app.get("/inbox")
 def get_inbox():
-    address = (request.args.get("address") or "").strip().lower()
-    if not valid_email(address):
-        return jsonify({"error": "A valid email address is required", "messages": []}), 400
+    try:
+        address = (request.args.get("address") or "").strip().lower()
+        if not valid_email(address):
+            return jsonify({"error": "A valid email address is required", "messages": []}), 400
 
-    cleanup_old_messages()
-    cached, updated = cached_inbox(address)
-    now = datetime.now(timezone.utc)
-    live_messages = cached
+        cleanup_old_messages()
+        cached, updated = cached_inbox(address)
+        now = datetime.now(timezone.utc)
+        live_messages = cached if isinstance(cached, list) else []
 
-    if not updated or (now - updated) >= timedelta(seconds=CACHE_TTL):
-        try:
-            response = requests.get(
-                f"{BASE_URL}/mailbox",
-                params={"address": address},
-                headers=headers(),
-                timeout=REQUEST_TIMEOUT
-            )
-            if response.status_code != 429:
-                response.raise_for_status()
-                payload = response.json()
-                live_messages = payload.get("messages", []) if isinstance(payload, dict) else []
-                if not isinstance(live_messages, list):
-                    live_messages = []
-                with db() as conn:
-                    conn.execute("INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
-                        (address, json.dumps(live_messages, ensure_ascii=False), now.isoformat()))
-                for msg in live_messages:
-                    if isinstance(msg, dict):
-                        save_message(address, msg)
-        except (requests.RequestException, ValueError) as exc:
-            app.logger.warning("Catchmail inbox request failed: %s", exc)
+        if not updated or (now - updated) >= timedelta(seconds=CACHE_TTL):
+            try:
+                response = requests.get(
+                    f"{BASE_URL}/mailbox",
+                    params={"address": address},
+                    headers=headers(),
+                    timeout=REQUEST_TIMEOUT
+                )
+                if response.status_code != 429:
+                    response.raise_for_status()
+                    payload = response.json()
+                    live_messages = payload.get("messages", []) if isinstance(payload, dict) else []
+                    if not isinstance(live_messages, list):
+                        live_messages = []
+                    with db() as conn:
+                        conn.execute("INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
+                            (address, json.dumps(live_messages, ensure_ascii=False), now.isoformat()))
+                    for msg in live_messages:
+                        if isinstance(msg, dict):
+                            save_message(address, msg)
+            except (requests.RequestException, ValueError) as exc:
+                app.logger.warning("Catchmail inbox request failed: %s", exc)
 
-    # Merge with long-term saved messages (last 20 days)
-    saved = get_saved_messages(address)
-    seen = {str(m.get("id")) for m in live_messages if isinstance(m, dict) and m.get("id")}
-    for s in saved:
-        sid = str(s.get("id") or "")
-        if sid and sid not in seen:
-            live_messages.append(s)
-            seen.add(sid)
+        # Merge with long-term saved messages (last 20 days)
+        saved = get_saved_messages(address)
+        seen = {str(m.get("id")) for m in live_messages if isinstance(m, dict) and m.get("id")}
+        for s in saved:
+            if isinstance(s, dict):
+                sid = str(s.get("id") or "")
+                if sid and sid not in seen:
+                    live_messages.append(s)
+                    seen.add(sid)
 
-    # Sort newest first
-    live_messages.sort(key=lambda m: m.get("date") or "", reverse=True)
-    return jsonify(live_messages if isinstance(live_messages, list) else [])
+        # Sort newest first (safe)
+        def sort_key(m):
+            return str(m.get("date") or "") if isinstance(m, dict) else ""
+        live_messages.sort(key=sort_key, reverse=True)
+        return jsonify(live_messages)
+    except Exception as e:
+        app.logger.exception("Inbox endpoint crashed")
+        return jsonify([]), 200  # never 500 to the frontend
 
 @app.get("/message/<msg_id>")
 def get_message(msg_id):
