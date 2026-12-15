@@ -2,18 +2,22 @@ import json
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import requests
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, abort
 
 app = Flask(__name__)
 BASE_URL = os.environ.get("CATCHMAIL_API_BASE", "https://api.catchmail.io/api/v1").rstrip("/")
+API_KEY = os.environ.get("CATCHMAIL_API_KEY", "").strip()
 REQUEST_TIMEOUT = float(os.environ.get("UPSTREAM_TIMEOUT", "12"))
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/var/data" if os.environ.get("RENDER") else "./data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = DATA_DIR / "thunxtemp.sqlite3"
+DB_PATH = DATA_DIR / "workmail.sqlite3"
+
+# Rate-limit friendly cache window (seconds)
+CACHE_TTL = 5 if API_KEY else 18
 
 def db():
     conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -29,7 +33,7 @@ def init_db():
             email TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)""")
 
 def valid_email(value):
-    return bool(re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", (value or "").strip()))
+    return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", (value or "").strip()))
 
 def save_message(email, message):
     if not valid_email(email) or not isinstance(message, dict):
@@ -44,29 +48,102 @@ def save_message(email, message):
 
 def cached_inbox(email):
     with db() as conn:
-        row = conn.execute("SELECT payload FROM inbox_cache WHERE email=?", (email.lower(),)).fetchone()
+        row = conn.execute("SELECT payload, updated_at FROM inbox_cache WHERE email=?", (email.lower(),)).fetchone()
+    if not row:
+        return [], None
     try:
-        return json.loads(row["payload"]) if row else []
-    except (TypeError, json.JSONDecodeError):
-        return []
+        return json.loads(row["payload"]), datetime.fromisoformat(row["updated_at"])
+    except (TypeError, json.JSONDecodeError, ValueError):
+        return [], None
+
+def headers():
+    h = {"User-Agent": "WorkMail.bond/1.0"}
+    if API_KEY:
+        h["X-API-Key"] = API_KEY
+    return h
 
 init_db()
+
+# ── Blog posts (20 SEO-focused articles for workmail.bond) ──
+BLOG_POSTS = [
+    {"slug": "what-is-temp-mail", "title": "What Is Temporary Email and Why You Need It in 2026", "excerpt": "Learn how disposable email addresses protect your real inbox from spam, trackers, and unwanted sign-ups.", "content": """<p>Temporary email (also called disposable email or temp mail) gives you a throwaway address that receives messages for a short time and then disappears. Services like <strong>workmail.bond</strong> let you create an address in seconds without registration.</p><p>Use it when signing up for free trials, downloading resources, testing forms, or receiving one-time verification codes. Your primary inbox stays clean.</p><p>At workmail.bond you get instant addresses on a custom domain, automatic refresh, and zero tracking.</p>"""},
+    {"slug": "how-to-use-workmail-bond", "title": "How to Use WorkMail.bond – Instant Temporary Email Guide", "excerpt": "Step-by-step: generate an address, receive emails, and keep your privacy with workmail.bond.", "content": """<p>Visit workmail.bond, click Generate, and copy the address. Paste it anywhere you need a temporary inbox. New messages appear automatically every few seconds.</p><p>No account, no password, no personal data required. Perfect for quick OTPs, newsletters you don’t want long-term, and developer testing.</p>"""},
+    {"slug": "temp-mail-vs-real-email", "title": "Temp Mail vs Real Email: When to Use Each", "excerpt": "Know the difference so you protect your primary address while still receiving important messages.", "content": """<p>Real email is for banking, work, and long-term accounts. Temporary email is for everything else that might generate spam or data collection.</p><p>workmail.bond is ideal for the second category — fast, private, and disposable.</p>"""},
+    {"slug": "best-temp-mail-2026", "title": "Best Temporary Email Services in 2026 (Including workmail.bond)", "excerpt": "A practical comparison of disposable email providers and why workmail.bond stands out.", "content": """<p>Many temp-mail sites are slow, ad-heavy, or rate-limited. workmail.bond focuses on speed, clean design, and reliable custom-domain delivery via Catchmail infrastructure.</p><p>You get multi-inbox support, automatic 5-second polling (with API key), and persistent local storage.</p>"""},
+    {"slug": "protect-inbox-spam", "title": "How Temporary Email Protects You from Spam and Trackers", "excerpt": "Stop giving your real address to every website. Use a disposable inbox instead.", "content": """<p>Every time you sign up with your real email you risk spam, phishing, and data brokers. A temp address on workmail.bond isolates that risk completely.</p>"""},
+    {"slug": "otp-verification-temp-mail", "title": "Receive OTP and Verification Codes Instantly with Temp Mail", "excerpt": "Perfect for 2FA codes, account confirmations, and one-time links without exposing your main email.", "content": """<p>workmail.bond refreshes quickly so verification codes appear within seconds. Ideal for developers testing signup flows or users who want extra privacy.</p>"""},
+    {"slug": "custom-domain-temp-mail", "title": "Why Custom Domain Temporary Email Matters", "excerpt": "Using your own domain (like workmail.bond) looks more professional and avoids public temp-mail blacklists.", "content": """<p>Public domains like mailinator or 10minutemail are often blocked. A custom domain routed through a trusted MX gives higher deliverability while remaining fully disposable.</p>"""},
+    {"slug": "privacy-temp-email", "title": "Privacy Benefits of Using Disposable Email Addresses", "excerpt": "Reduce your digital footprint and avoid long-term data collection.", "content": """<p>No signup means no personal information stored. Messages expire. Your real identity stays private when you use workmail.bond.</p>"""},
+    {"slug": "developers-temp-mail", "title": "Temporary Email for Developers and QA Testing", "excerpt": "Automate signup tests, email flows, and multi-account scenarios without polluting real inboxes.", "content": """<p>The workmail.bond API-friendly backend (Catchmail) lets you create many addresses and poll them programmatically. Perfect for CI/CD and form testing.</p>"""},
+    {"slug": "free-temp-mail-no-signup", "title": "Free Temp Mail with No Signup – How workmail.bond Works", "excerpt": "Zero registration, zero tracking, instant access.", "content": """<p>Open the site, get an address, start receiving. That’s it. workmail.bond keeps the experience frictionless.</p>"""},
+    {"slug": "temp-mail-for-trials", "title": "Use Temporary Email for Free Trials and Downloads", "excerpt": "Grab software, courses, or newsletters without committing your real address.", "content": """<p>Many sites require email for downloads. Use workmail.bond so the trial ends cleanly and spam never reaches you.</p>"""},
+    {"slug": "multi-inbox-temp-mail", "title": "Managing Multiple Temporary Inboxes at Once", "excerpt": "workmail.bond’s multi mode lets you watch several addresses simultaneously.", "content": """<p>Useful for testing different signup paths or keeping separate contexts. Each row refreshes independently.</p>"""},
+    {"slug": "email-privacy-tips", "title": "5 Email Privacy Tips Using Temporary Addresses", "excerpt": "Simple habits that dramatically reduce spam and tracking.", "content": """<p>1. Never use your main email for random sign-ups. 2. Use workmail.bond for one-off needs. 3. Delete messages after reading. 4. Rotate addresses. 5. Check the domain’s reputation.</p>"""},
+    {"slug": "disposable-email-explained", "title": "Disposable Email Explained in Plain English", "excerpt": "What it is, how it works, and why it’s safe for everyday use.", "content": """<p>A disposable email is simply a short-lived mailbox. workmail.bond creates one instantly on the workmail.bond domain and shows incoming mail in real time.</p>"""},
+    {"slug": "avoid-spam-signups", "title": "How to Avoid Spam After Signing Up for Services", "excerpt": "The easiest method is never giving your real email in the first place.", "content": """<p>Generate a fresh address on workmail.bond for every new site. When the trial or download is done, forget the address.</p>"""},
+    {"slug": "temp-mail-security", "title": "Is Temporary Email Secure? What You Need to Know", "excerpt": "Public inboxes have trade-offs — use them wisely.", "content": """<p>Anyone who knows the address can read the mail. Never use temp mail for banking, passwords, or sensitive data. For everything else, workmail.bond is excellent.</p>"""},
+    {"slug": "workmail-bond-features", "title": "Key Features of workmail.bond Temporary Email", "excerpt": "Clean UI, fast refresh, founder-built, SEO-friendly, and developer-friendly.", "content": """<p>Modern design, Founder page, Blog for ranking, automatic polling, multi-inbox, and SQLite persistence so messages survive restarts.</p>"""},
+    {"slug": "temp-mail-vs-alias", "title": "Temporary Email vs Email Aliases – Which Is Better?", "excerpt": "Aliases still point to your real inbox; temp mail does not.", "content": """<p>Aliases (plus addressing or services like SimpleLogin) forward to you. Temp mail never touches your primary inbox. Choose based on whether you want the mail later.</p>"""},
+    {"slug": "create-temp-email-seconds", "title": "Create a Temporary Email Address in Seconds", "excerpt": "No forms, no captchas, no waiting — just workmail.bond.", "content": """<p>Click, copy, paste. Messages appear automatically. That’s the promise of a well-built temp-mail service.</p>"""},
+    {"slug": "future-of-temp-mail", "title": "The Future of Temporary Email Services", "excerpt": "Custom domains, faster APIs, and better privacy will dominate.", "content": """<p>workmail.bond is built for that future: own domain, clean interface, and focus on practical tools by founder Trader Pasang.</p>"""},
+]
 
 @app.get("/")
 def home():
     return render_template("index.html")
 
+@app.get("/founder")
+def founder():
+    return render_template("founder.html")
+
+@app.get("/blog")
+def blog():
+    return render_template("blog.html", posts=BLOG_POSTS)
+
+@app.get("/blog/<slug>")
+def blog_post(slug):
+    post = next((p for p in BLOG_POSTS if p["slug"] == slug), None)
+    if not post:
+        abort(404)
+    return render_template("post.html", post=post, posts=BLOG_POSTS)
+
+@app.get("/about")
+def about():
+    return render_template("about.html")
+
+@app.get("/disclaimer")
+def disclaimer():
+    return render_template("disclaimer.html")
+
+@app.get("/privacy")
+def privacy():
+    return render_template("privacy.html")
+
 @app.get("/health")
 def health():
-    return jsonify({"status": "ok", "storage": "sqlite"})
+    return jsonify({"status": "ok", "domain": "workmail.bond", "api_key": bool(API_KEY), "cache_ttl": CACHE_TTL})
 
 @app.get("/inbox")
 def get_inbox():
     address = (request.args.get("address") or "").strip().lower()
     if not valid_email(address):
         return jsonify({"error": "A valid email address is required", "messages": []}), 400
+
+    cached, updated = cached_inbox(address)
+    now = datetime.now(timezone.utc)
+    if updated and (now - updated) < timedelta(seconds=CACHE_TTL):
+        return jsonify(cached)
+
     try:
-        response = requests.get(f"{BASE_URL}/mailbox", params={"address": address}, timeout=REQUEST_TIMEOUT)
+        response = requests.get(
+            f"{BASE_URL}/mailbox",
+            params={"address": address},
+            headers=headers(),
+            timeout=REQUEST_TIMEOUT
+        )
+        if response.status_code == 429:
+            app.logger.warning("Rate limited by Catchmail – serving cache")
+            return jsonify(cached)
         response.raise_for_status()
         payload = response.json()
         messages = payload.get("messages", []) if isinstance(payload, dict) else []
@@ -74,14 +151,14 @@ def get_inbox():
             messages = []
         with db() as conn:
             conn.execute("INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
-                (address, json.dumps(messages, ensure_ascii=False), datetime.now(timezone.utc).isoformat()))
+                (address, json.dumps(messages, ensure_ascii=False), now.isoformat()))
         for msg in messages:
             if isinstance(msg, dict):
                 save_message(address, msg)
         return jsonify(messages)
     except (requests.RequestException, ValueError) as exc:
         app.logger.warning("Catchmail inbox request failed: %s", exc)
-        return jsonify(cached_inbox(address))
+        return jsonify(cached)
 
 @app.get("/message/<msg_id>")
 def get_message(msg_id):
@@ -89,8 +166,12 @@ def get_message(msg_id):
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
     try:
-        response = requests.get(f"{BASE_URL}/message/{msg_id}",
-            params={"mailbox": mailbox}, timeout=REQUEST_TIMEOUT)
+        response = requests.get(
+            f"{BASE_URL}/message/{msg_id}",
+            params={"mailbox": mailbox},
+            headers=headers(),
+            timeout=REQUEST_TIMEOUT
+        )
         response.raise_for_status()
         msg = response.json()
         if isinstance(msg, dict):

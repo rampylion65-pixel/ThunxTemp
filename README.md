@@ -1,25 +1,44 @@
-# ThunxTemp Ultra — Render deployment
+# workmail.bond — Temporary Email Service
 
-## What is included
-- Original Single and Multi modes, five inbox rows, random addresses, copy, refresh and message viewing.
-- Full-address auto-detection in Single and Multi mode. Paste `molinacastillosantiagoandres@yourmain.club`; the username and domain are separated automatically. Previously unseen domains are added to the selector for that browser session.
-- Production Gunicorn server; no ngrok or Cloudflare tunnel startup.
-- SQLite persistence for inbox snapshots and message copies. On Render, the database is stored on the persistent disk at `/var/data`.
-- `/health` deployment health check and `/saved?address=EMAIL` endpoint for locally retained messages.
+Modern, redesigned temp-mail frontend + backend for the domain **workmail.bond**.
 
-## Deploy
-1. Put this folder in a GitHub repository.
-2. In Render, select **New + → Blueprint** and connect the repository.
-3. Render reads `render.yaml` and provisions a Starter web service with a 1 GB persistent disk.
-4. Wait for deployment, then test `/health` on your Render URL.
-5. To use a custom domain, add it in the service's **Settings → Custom Domains** and configure the DNS records Render provides.
+## What’s fixed / new
+- Default domain is now **workmail.bond**.
+- Automatic refresh every **5 seconds** (frontend).
+- Smarter backend caching that respects Catchmail’s anonymous rate limit (≈18 s) or uses 5 s when an API key is present.
+- Support for `CATCHMAIL_API_KEY` environment variable (sent as `X-API-Key`).
+- Completely new clean dark design.
+- Founder page with Trader Pasang bio.
+- Blog with **20 SEO posts** targeting temporary email / workmail.bond.
+- About, Disclaimer, and Privacy pages.
+- Multi-inbox mode (basic).
 
-## Important
-- Persistent disks require a paid Render service. Review current Render pricing before deploying.
-- Catchmail still supplies the live inbox API; this project cannot guarantee that a domain is active or that a message is delivered.
-- Locally cached mail survives app restarts/deploys while the Render disk remains attached. Keep separate backups for anything important.
-- The uploaded original source contained an ngrok auth token. It has been excluded from this package; revoke/rotate it in your ngrok account.
-- Do not use temporary inboxes for sensitive accounts or confidential mail.
+## Important: Receiving emails
+1. Point the MX record of **workmail.bond** to `smtp.catchmail.io` (priority 10).
+2. For reliable 5-second polling, obtain a Catchmail API key and set the environment variable `CATCHMAIL_API_KEY` on Render.
+3. Without a key the service still works but caches longer to avoid 429 rate limits.
 
-## Run locally
-`python -m venv .venv`, activate it, `pip install -r requirements.txt`, then `python app.py`. Local SQLite data is stored in `./data`.
+## Deploy on Render
+Same as before: connect the repo, use the included `render.yaml` (Starter plan + 1 GB disk).
+
+Add the env var `CATCHMAIL_API_KEY` in the Render dashboard if you have one.
+
+## Local run
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+export CATCHMAIL_API_KEY=your_key_here   # optional
+python app.py
+```
+
+## Pages
+- `/` — Main inbox
+- `/founder` — Founder page
+- `/blog` — 20 posts
+- `/about`
+- `/disclaimer`
+- `/privacy`
+- `/health`
+
+Built by Trader Pasang.

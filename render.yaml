@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: thunxtemp
+    name: workmail
     runtime: python
     plan: starter
     buildCommand: pip install -r requirements.txt
@@ -14,6 +14,6 @@ services:
       - key: CATCHMAIL_API_BASE
         value: https://api.catchmail.io/api/v1
     disk:
-      name: thunxtemp-data
+      name: workmail-data
       mountPath: /var/data
       sizeGB: 1
