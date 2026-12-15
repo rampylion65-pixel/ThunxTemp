@@ -56,13 +56,29 @@ def cached_inbox(email):
     except (TypeError, json.JSONDecodeError, ValueError):
         return [], None
 
-def headers():
-    h = {"User-Agent": "WorkMail.bond/1.0"}
-    if API_KEY:
-        h["X-API-Key"] = API_KEY
-    return h
+def cleanup_old_messages():
+    """Delete messages older than 20 days."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
+    with db() as conn:
+        conn.execute("DELETE FROM saved_messages WHERE saved_at < ?", (cutoff,))
+        conn.execute("DELETE FROM inbox_cache WHERE updated_at < ?", (cutoff,))
+
+def get_saved_messages(email, limit=200):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT payload FROM saved_messages WHERE email=? ORDER BY saved_at DESC LIMIT ?",
+            (email.lower(), limit)
+        ).fetchall()
+    messages = []
+    for row in rows:
+        try:
+            messages.append(json.loads(row["payload"]))
+        except:
+            pass
+    return messages
 
 init_db()
+cleanup_old_messages()
 
 # ── Blog posts (20 SEO-focused articles for workmail.bond) ──
 BLOG_POSTS = [
@@ -153,42 +169,53 @@ def get_inbox():
     if not valid_email(address):
         return jsonify({"error": "A valid email address is required", "messages": []}), 400
 
+    cleanup_old_messages()
     cached, updated = cached_inbox(address)
     now = datetime.now(timezone.utc)
-    if updated and (now - updated) < timedelta(seconds=CACHE_TTL):
-        return jsonify(cached)
+    live_messages = cached
 
-    try:
-        response = requests.get(
-            f"{BASE_URL}/mailbox",
-            params={"address": address},
-            headers=headers(),
-            timeout=REQUEST_TIMEOUT
-        )
-        if response.status_code == 429:
-            app.logger.warning("Rate limited by Catchmail – serving cache")
-            return jsonify(cached)
-        response.raise_for_status()
-        payload = response.json()
-        messages = payload.get("messages", []) if isinstance(payload, dict) else []
-        if not isinstance(messages, list):
-            messages = []
-        with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
-                (address, json.dumps(messages, ensure_ascii=False), now.isoformat()))
-        for msg in messages:
-            if isinstance(msg, dict):
-                save_message(address, msg)
-        return jsonify(messages)
-    except (requests.RequestException, ValueError) as exc:
-        app.logger.warning("Catchmail inbox request failed: %s", exc)
-        return jsonify(cached)
+    if not updated or (now - updated) >= timedelta(seconds=CACHE_TTL):
+        try:
+            response = requests.get(
+                f"{BASE_URL}/mailbox",
+                params={"address": address},
+                headers=headers(),
+                timeout=REQUEST_TIMEOUT
+            )
+            if response.status_code != 429:
+                response.raise_for_status()
+                payload = response.json()
+                live_messages = payload.get("messages", []) if isinstance(payload, dict) else []
+                if not isinstance(live_messages, list):
+                    live_messages = []
+                with db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO inbox_cache VALUES (?, ?, ?)",
+                        (address, json.dumps(live_messages, ensure_ascii=False), now.isoformat()))
+                for msg in live_messages:
+                    if isinstance(msg, dict):
+                        save_message(address, msg)
+        except (requests.RequestException, ValueError) as exc:
+            app.logger.warning("Catchmail inbox request failed: %s", exc)
+
+    # Merge with long-term saved messages (last 20 days)
+    saved = get_saved_messages(address)
+    seen = {str(m.get("id")) for m in live_messages if isinstance(m, dict) and m.get("id")}
+    for s in saved:
+        sid = str(s.get("id") or "")
+        if sid and sid not in seen:
+            live_messages.append(s)
+            seen.add(sid)
+
+    # Sort newest first
+    live_messages.sort(key=lambda m: m.get("date") or "", reverse=True)
+    return jsonify(live_messages)
 
 @app.get("/message/<msg_id>")
 def get_message(msg_id):
     mailbox = (request.args.get("mailbox") or "").strip().lower()
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
+
     try:
         response = requests.get(
             f"{BASE_URL}/message/{msg_id}",
@@ -196,19 +223,26 @@ def get_message(msg_id):
             headers=headers(),
             timeout=REQUEST_TIMEOUT
         )
+        if response.status_code == 429:
+            raise requests.RequestException("Rate limited")
         response.raise_for_status()
         msg = response.json()
         if isinstance(msg, dict):
+            # Prefer saving full message
             save_message(mailbox, msg)
-        return jsonify(msg)
+            return jsonify(msg)
     except (requests.RequestException, ValueError) as exc:
-        app.logger.warning("Catchmail message request failed: %s", exc)
-        with db() as conn:
-            row = conn.execute("SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
-                (mailbox, msg_id)).fetchone()
-        if row:
-            return jsonify(json.loads(row["payload"]))
-        return jsonify({"error": "Message unavailable; no saved copy exists"}), 502
+        app.logger.warning("Catchmail full message request failed for %s: %s", msg_id, exc)
+
+    # Fallback to any previously saved version
+    with db() as conn:
+        row = conn.execute(
+            "SELECT payload FROM saved_messages WHERE email=? AND message_id=?",
+            (mailbox, msg_id)
+        ).fetchone()
+    if row:
+        return jsonify(json.loads(row["payload"]))
+    return jsonify({"error": "Message unavailable", "id": msg_id}), 502
 
 @app.post("/save")
 def save():
