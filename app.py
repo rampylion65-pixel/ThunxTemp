@@ -346,6 +346,8 @@ def get_message(msg_id):
     if not valid_email(mailbox) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", msg_id):
         return jsonify({"error": "Invalid mailbox or message ID"}), 400
 
+    # Read cache only as a fallback. Inbox cache entries may contain headers
+    # only, so they must never short-circuit a live full-message request.
     saved = None
     with db() as conn:
         row = conn.execute(
@@ -357,43 +359,42 @@ def get_message(msg_id):
             saved = json.loads(row["payload"])
         except (TypeError, json.JSONDecodeError):
             saved = None
-        if isinstance(saved, dict) and message_has_body(saved):
-            return jsonify(saved)
 
-    # Match the proven original.py flow: request Catchmail's message endpoint
-    # directly and return its JSON response, while unwrapping body envelopes safely.
     try:
+        # Match the proven original.py request exactly.
         response = requests.get(
-            f"{BASE_URL}/message/{msg_id}",
+            f"https://api.catchmail.io/api/v1/message/{msg_id}",
             params={"mailbox": mailbox},
-            headers=headers(),
-            timeout=REQUEST_TIMEOUT
+            timeout=10
         )
-        if response.status_code == 429:
-            if saved:
-                return jsonify(saved)
-            return jsonify({"error": "Rate limited – try again shortly", "id": msg_id}), 429
         response.raise_for_status()
         payload = response.json()
+
         if isinstance(payload, dict):
             actual = dict(_find_message_object(payload))
             body = _find_body(payload)
             if body and not message_has_body(actual):
                 actual["body"] = body
-            # Preserve identifiers and useful envelope metadata if nested.
             actual.setdefault("id", msg_id)
-            if not actual.get("from") and payload.get("from"):
-                actual["from"] = payload["from"]
-            if not actual.get("subject") and payload.get("subject"):
-                actual["subject"] = payload["subject"]
-            if not message_has_body(actual) and saved and message_has_body(saved):
-                actual["body"] = saved.get("body") or _find_body(saved)
-            save_message(mailbox, actual)
-            return jsonify(actual)
-    except (requests.RequestException, ValueError) as exc:
-        app.logger.warning("Full message fetch failed for %s: %s", msg_id, exc)
+            actual.setdefault("mailbox", mailbox)
 
-    if saved:
+            # Return and save the live full message whenever its body exists.
+            if message_has_body(actual):
+                save_message(mailbox, actual)
+                return jsonify(actual)
+
+            # Only fall back to a cached record if it has an actual body.
+            if isinstance(saved, dict) and message_has_body(saved):
+                return jsonify(saved)
+            return jsonify(actual)
+
+        if isinstance(payload, list):
+            return jsonify(payload)
+
+    except (requests.RequestException, ValueError) as exc:
+        app.logger.warning("Catchmail full-message request failed for %s: %s", msg_id, exc)
+
+    if isinstance(saved, dict):
         return jsonify(saved)
     return jsonify({"error": "Message unavailable", "id": msg_id}), 502
 
