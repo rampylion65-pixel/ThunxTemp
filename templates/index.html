@@ -1,922 +1,200 @@
+{% extends "base.html" %}
+{% block title %}workmail.bond – Free Instant Temporary Email{% endblock %}
+{% block meta %}Create disposable email addresses instantly on workmail.bond. No signup required. Auto-refresh every 5 seconds. Perfect for OTPs, trials, and privacy.{% endblock %}
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ThunxTemp • Ultra</title>
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Inter:wght@300;400;500;600;700;800&display=swap');
-        
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        
-        body {
-            background: #080b1a;
-            font-family: 'Inter', sans-serif;
-            min-height: 100vh;
-            overflow-x: hidden;
-            color: #e8ecf8;
-        }
-        
-        .bg-layer {
-            position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            z-index: 0;
-            background: 
-                radial-gradient(ellipse at 20% 30%, rgba(120, 80, 255, 0.06) 0%, transparent 55%),
-                radial-gradient(ellipse at 80% 70%, rgba(0, 220, 255, 0.05) 0%, transparent 55%),
-                radial-gradient(ellipse at 50% 100%, rgba(255, 200, 50, 0.03) 0%, transparent 40%);
-            animation: bgPulse 16s ease-in-out infinite alternate;
-        }
-        @keyframes bgPulse {
-            0% { opacity: 0.7; transform: scale(1); }
-            100% { opacity: 1; transform: scale(1.05); }
-        }
-        
-        .orb {
-            position: fixed;
-            border-radius: 50%;
-            filter: blur(150px);
-            pointer-events: none;
-            z-index: 0;
-            animation: orbFloat 35s ease-in-out infinite alternate;
-        }
-        .orb.purple { width: 550px; height: 550px; background: rgba(120, 80, 255, 0.06); top: -15%; right: -8%; }
-        .orb.cyan { width: 500px; height: 500px; background: rgba(0, 220, 255, 0.05); bottom: -15%; left: -8%; animation-delay: -14s; }
-        .orb.gold { width: 450px; height: 450px; background: rgba(255, 200, 50, 0.04); top: 45%; left: 50%; animation-delay: -22s; }
-        @keyframes orbFloat {
-            0% { transform: translate(0, 0) scale(1); }
-            50% { transform: translate(60px, -70px) scale(1.1); }
-            100% { transform: translate(-50px, 50px) scale(0.92); }
-        }
-        
-        .header {
-            position: relative;
-            z-index: 10;
-            background: rgba(8, 11, 26, 0.94);
-            backdrop-filter: blur(30px);
-            padding: 14px 32px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid rgba(120, 80, 255, 0.10);
-            flex-wrap: wrap;
-            gap: 12px;
-        }
-        .header-left { display: flex; align-items: center; gap: 18px; }
-        .logo {
-            font-family: 'Orbitron', monospace;
-            font-size: 1.7em;
-            font-weight: 900;
-            letter-spacing: 4px;
-            background: linear-gradient(135deg, #7c50ff 0%, #00dcff 50%, #facc15 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            filter: drop-shadow(0 0 40px rgba(120, 80, 255, 0.12));
-        }
-        .logo-badge {
-            font-size: 0.45em;
-            letter-spacing: 3px;
-            color: #4a5a8a;
-            font-weight: 300;
-            background: rgba(120, 80, 255, 0.06);
-            padding: 2px 12px;
-            border-radius: 40px;
-            border: 1px solid rgba(120, 80, 255, 0.08);
-        }
-        
-        .toggle-wrap {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            background: rgba(255,255,255,0.02);
-            padding: 3px 12px 3px 3px;
-            border-radius: 40px;
-            border: 1px solid rgba(255,255,255,0.04);
-        }
-        .toggle-wrap .label {
-            color: #5a6a8a;
-            font-size: 0.65em;
-            font-weight: 600;
-            letter-spacing: 0.5px;
-            text-transform: uppercase;
-        }
-        .toggle-switch {
-            position: relative;
-            width: 48px;
-            height: 26px;
-            background: rgba(255,255,255,0.04);
-            border-radius: 40px;
-            cursor: pointer;
-            transition: all 0.4s;
-            border: 1px solid rgba(255,255,255,0.04);
-            flex-shrink: 0;
-        }
-        .toggle-switch.active {
-            background: linear-gradient(135deg, #7c50ff, #00dcff);
-            border-color: rgba(120, 80, 255, 0.15);
-            box-shadow: 0 0 30px rgba(120, 80, 255, 0.08);
-        }
-        .toggle-switch .knob {
-            position: absolute;
-            top: 2px;
-            left: 2px;
-            width: 20px;
-            height: 20px;
-            background: #1a2a4a;
-            border-radius: 50%;
-            transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-        }
-        .toggle-switch.active .knob {
-            left: 24px;
-            background: #ffffff;
-            box-shadow: 0 0 25px rgba(120, 80, 255, 0.2);
-        }
-        
-        .main {
-            position: relative;
-            z-index: 10;
-            max-width: 1120px;
-            margin: 18px auto;
-            padding: 0 16px;
-        }
-        
-        /* === SINGLE MODE === */
-        .single-mode { display: none; max-width: 560px; margin: 0 auto; }
-        .single-mode.show { display: block; }
-        .single-card {
-            background: rgba(255,255,255,0.02);
-            backdrop-filter: blur(20px);
-            border: 1px solid rgba(120, 80, 255, 0.06);
-            border-radius: 22px;
-            padding: 28px 32px;
-            box-shadow: 0 40px 90px -30px rgba(0,0,0,0.8);
-        }
-        .single-card .input-row {
-            display: flex;
-            gap: 6px;
-            flex-wrap: wrap;
-            background: rgba(0,0,0,0.35);
-            border: 1px solid rgba(120, 80, 255, 0.06);
-            border-radius: 14px;
-            padding: 5px;
-            align-items: center;
-        }
-        .single-card .input-row input {
-            flex: 1;
-            background: transparent;
-            border: none;
-            padding: 12px 14px;
-            font-size: 0.95em;
-            color: #e8ecf8;
-            outline: none;
-            font-family: 'Inter', sans-serif;
-            min-width: 80px;
-            font-weight: 500;
-        }
-        .single-card .input-row input::placeholder { color: #3a4a6a; }
-        .single-card .input-row .at { color: #7c50ff; font-weight: 700; font-size: 1.1em; padding: 0 2px; }
-        .single-card .input-row select {
-            background: rgba(120, 80, 255, 0.06);
-            color: #7c50ff;
-            border: 1px solid rgba(120, 80, 255, 0.06);
-            padding: 10px 14px;
-            border-radius: 10px;
-            font-weight: 600;
-            font-family: 'Inter', sans-serif;
-            font-size: 0.8em;
-            cursor: pointer;
-            outline: none;
-            appearance: none;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%237c50ff' stroke-width='1.5' fill='none' opacity='0.6'/%3E%3C/svg%3E");
-            background-repeat: no-repeat;
-            background-position: right 12px center;
-            padding-right: 36px;
-            min-width: 130px;
-        }
-        .single-card .input-row select option { background: #0e162e; color: #e8ecf8; }
-        .single-card .btn-row {
-            display: flex;
-            gap: 8px;
-            margin-top: 12px;
-            flex-wrap: wrap;
-        }
-        .btn {
-            padding: 10px 20px;
-            border: none;
-            border-radius: 12px;
-            font-weight: 700;
-            font-family: 'Inter', sans-serif;
-            cursor: pointer;
-            transition: all 0.25s;
-            font-size: 0.8em;
-        }
-        .btn-primary {
-            background: linear-gradient(135deg, #7c50ff, #00dcff);
-            color: white;
-            box-shadow: 0 4px 20px rgba(120, 80, 255, 0.15);
-        }
-        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(120, 80, 255, 0.2); }
-        .btn-secondary {
-            background: rgba(255,255,255,0.04);
-            color: #8a9abd;
-            border: 1px solid rgba(255,255,255,0.04);
-        }
-        .btn-secondary:hover { background: rgba(255,255,255,0.08); transform: translateY(-2px); }
-        .single-email-box {
-            margin: 16px 0;
-            padding: 16px 20px;
-            background: rgba(0,0,0,0.35);
-            border: 1px solid rgba(120, 80, 255, 0.06);
-            border-radius: 14px;
-            font-size: 1.1em;
-            text-align: center;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-        .single-email-box .copy-badge {
-            background: rgba(120, 80, 255, 0.08);
-            padding: 4px 14px;
-            border-radius: 40px;
-            font-size: 0.5em;
-            color: #7c50ff;
-            cursor: pointer;
-            border: 1px solid rgba(120, 80, 255, 0.06);
-            font-weight: 600;
-            letter-spacing: 0.5px;
-            transition: all 0.25s;
-        }
-        .single-email-box .copy-badge:hover { background: rgba(120, 80, 255, 0.15); }
-        .single-inbox {
-            background: rgba(0,0,0,0.2);
-            border-radius: 14px;
-            padding: 12px;
-            max-height: 320px;
-            overflow-y: auto;
-            border: 1px solid rgba(255,255,255,0.02);
-        }
-        .single-inbox .mail-item {
-            padding: 8px 12px;
-            margin: 2px 0;
-            border-radius: 8px;
-            cursor: pointer;
-            border-left: 3px solid rgba(120, 80, 255, 0.08);
-            transition: all 0.15s;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 4px;
-        }
-        .single-inbox .mail-item:hover { background: rgba(120, 80, 255, 0.04); border-left-color: #7c50ff; }
-        .single-inbox .mail-item .from { color: #b0c4e8; font-weight: 600; }
-        .single-inbox .mail-item .subj { color: #facc15; }
-        .single-inbox .mail-item .date { color: #4a5a7a; font-size: 0.65em; }
-        .empty-inbox { color: #3a4a6a; text-align: center; padding: 16px 0; font-size: 0.85em; }
-        
-        /* === MULTI MODE === */
-        .multi-mode { display: none; }
-        .multi-mode.show { display: block; }
-        
-        .email-row {
-            display: grid;
-            grid-template-columns: 1.4fr 1.2fr 1.5fr 0.8fr 0.6fr;
-            gap: 6px;
-            background: rgba(255,255,255,0.015);
-            backdrop-filter: blur(12px);
-            border: 1px solid rgba(120, 80, 255, 0.04);
-            border-radius: 14px;
-            padding: 10px 14px;
-            margin-bottom: 6px;
-            align-items: center;
-            transition: all 0.25s;
-        }
-        .email-row:hover {
-            border-color: rgba(120, 80, 255, 0.10);
-            background: rgba(255,255,255,0.025);
-            box-shadow: 0 4px 25px rgba(0,0,0,0.25);
-        }
-        .email-row .prefix-input {
-            background: rgba(0,0,0,0.3);
-            border: 1px solid rgba(120, 80, 255, 0.04);
-            border-radius: 8px;
-            padding: 6px 10px;
-            color: #e8ecf8;
-            font-size: 0.85em;
-            outline: none;
-            font-family: 'Inter', sans-serif;
-            width: 100%;
-            min-width: 50px;
-            font-weight: 500;
-            transition: border 0.25s;
-        }
-        .email-row .prefix-input:focus { border-color: rgba(120, 80, 255, 0.15); }
-        .email-row .domain-select {
-            background: rgba(120, 80, 255, 0.04);
-            color: #7c50ff;
-            border: 1px solid rgba(120, 80, 255, 0.04);
-            border-radius: 8px;
-            padding: 6px 8px;
-            font-weight: 600;
-            font-family: 'Inter', sans-serif;
-            font-size: 0.7em;
-            cursor: pointer;
-            outline: none;
-            appearance: none;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%237c50ff' stroke-width='1.5' fill='none' opacity='0.5'/%3E%3C/svg%3E");
-            background-repeat: no-repeat;
-            background-position: right 6px center;
-            padding-right: 24px;
-            width: 100%;
-            min-width: 90px;
-        }
-        .email-row .domain-select option { background: #0e162e; color: #e8ecf8; }
-        .email-row .email-display {
-            color: #8a9abd;
-            font-size: 0.75em;
-            word-break: break-all;
-            padding: 4px 0;
-            min-height: 24px;
-            font-weight: 400;
-        }
-        .email-row .email-display.active { color: #e8ecf8; font-weight: 600; }
-        .email-row .row-actions {
-            display: flex;
-            gap: 3px;
-            flex-wrap: wrap;
-            align-items: center;
-        }
-        .btn-sm {
-            padding: 4px 8px;
-            border: none;
-            border-radius: 6px;
-            font-weight: 700;
-            font-family: 'Inter', sans-serif;
-            cursor: pointer;
-            transition: all 0.2s;
-            font-size: 0.55em;
-            letter-spacing: 0.2px;
-        }
-        .btn-create { background: linear-gradient(135deg, #7c50ff, #00dcff); color: white; }
-        .btn-create:hover { transform: translateY(-1px); box-shadow: 0 4px 15px rgba(120, 80, 255, 0.2); }
-        .btn-random { background: rgba(255,255,255,0.04); color: #8a9abd; border: 1px solid rgba(255,255,255,0.03); }
-        .btn-random:hover { background: rgba(255,255,255,0.08); }
-        .btn-refresh { background: rgba(255,255,255,0.02); color: #4a5a7a; border: 1px solid rgba(255,255,255,0.02); }
-        .btn-refresh:hover { background: rgba(255,255,255,0.05); color: #6a8aaa; }
-        .btn-copy {
-            background: rgba(0, 255, 180, 0.05);
-            color: #4ade80;
-            border: 1px solid rgba(0, 255, 180, 0.03);
-        }
-        .btn-copy:hover { background: rgba(0, 255, 180, 0.10); }
-        .badge-count {
-            background: rgba(120, 80, 255, 0.10);
-            padding: 1px 6px;
-            border-radius: 40px;
-            font-size: 0.55em;
-            color: #7c50ff;
-            font-weight: 700;
-        }
-        .toggle-inbox-btn {
-            background: none;
-            border: none;
-            color: #4a5a7a;
-            cursor: pointer;
-            font-size: 0.65em;
-            padding: 2px 4px;
-            transition: color 0.25s;
-            font-weight: 500;
-        }
-        .toggle-inbox-btn:hover { color: #7c50ff; }
-        
-        .row-inbox {
-            grid-column: 1 / -1;
-            background: rgba(0,0,0,0.25);
-            border-radius: 10px;
-            padding: 0;
-            margin-top: 3px;
-            display: none;
-            max-height: 0;
-            overflow: hidden;
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            border: 1px solid rgba(120, 80, 255, 0.03);
-        }
-        .row-inbox.open {
-            display: block;
-            max-height: 450px;
-            padding: 8px 12px;
-            overflow-y: auto;
-            border-color: rgba(120, 80, 255, 0.06);
-        }
-        .row-inbox .mail-item-mini {
-            padding: 4px 8px;
-            margin: 2px 0;
-            border-radius: 6px;
-            cursor: pointer;
-            transition: all 0.15s;
-            border-left: 2px solid rgba(120, 80, 255, 0.04);
-            font-size: 0.65em;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 3px;
-        }
-        .row-inbox .mail-item-mini:hover { background: rgba(120, 80, 255, 0.04); border-left-color: #7c50ff; }
-        .row-inbox .mail-item-mini .from { color: #b0c4e8; font-weight: 500; }
-        .row-inbox .mail-item-mini .subj { color: #facc15; }
-        .row-inbox .mail-item-mini .date { color: #4a5a7a; font-size: 0.6em; }
-        .empty-inbox-mini { color: #3a4a6a; text-align: center; padding: 8px 0; font-size: 0.7em; }
-        
-        .email-detail {
-            grid-column: 1 / -1;
-            background: rgba(0, 0, 0, 0.35);
-            border-radius: 10px;
-            padding: 14px 18px;
-            margin-top: 2px;
-            display: none;
-            border: 1px solid rgba(120, 80, 255, 0.06);
-            border-left: 3px solid #7c50ff;
-        }
-        .email-detail.open { display: block; }
-        .email-detail .detail-subject {
-            color: #facc15;
-            font-size: 0.95em;
-            font-weight: 700;
-            margin-bottom: 3px;
-        }
-        .email-detail .detail-meta {
-            color: #6a8aaa;
-            font-size: 0.65em;
-            margin-bottom: 6px;
-        }
-        .email-detail .detail-body {
-            color: #b0c4e8;
-            font-size: 0.75em;
-            line-height: 1.5;
-            word-wrap: break-word;
-            max-height: 280px;
-            overflow-y: auto;
-            background: rgba(0,0,0,0.2);
-            padding: 10px 14px;
-            border-radius: 6px;
-        }
-        .email-detail .detail-body pre {
-            white-space: pre-wrap;
-            font-family: 'Inter', monospace;
-            color: #8a9abd;
-            font-size: 0.85em;
-        }
-        .email-detail .detail-close {
-            color: #4a5a7a;
-            cursor: pointer;
-            font-size: 0.6em;
-            float: right;
-            background: none;
-            border: none;
-            font-family: 'Inter', sans-serif;
-            padding: 2px 10px;
-            border-radius: 20px;
-            transition: all 0.2s;
-        }
-        .email-detail .detail-close:hover { background: rgba(255,255,255,0.05); color: #facc15; }
-        
-        ::-webkit-scrollbar { width: 3px; }
-        ::-webkit-scrollbar-track { background: rgba(255,255,255,0.01); }
-        ::-webkit-scrollbar-thumb { background: rgba(120, 80, 255, 0.15); border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(120, 80, 255, 0.25); }
-        
-        @media (max-width: 900px) {
-            .email-row {
-                grid-template-columns: 1fr 1.2fr 0.8fr;
-                gap: 5px;
-            }
-            .row-inbox { grid-column: 1 / -1; }
-            .header { flex-direction: column; align-items: stretch; }
-            .header-left { justify-content: center; }
-            .toggle-wrap { justify-content: center; }
-        }
-        @media (max-width: 550px) {
-            .email-row { grid-template-columns: 1fr; }
-            .single-card { padding: 16px; }
-            .logo { font-size: 1.2em; letter-spacing: 2px; }
-        }
-    </style>
-</head>
-<body>
-    <div class="bg-layer"></div>
-    <div class="orb purple"></div>
-    <div class="orb cyan"></div>
-    <div class="orb gold"></div>
+{% block extra_css %}
+<style>
+    .inbox-box { display: grid; gap: 1rem; }
+    .email-display {
+        background: #0f172a;
+        border: 1px dashed var(--border);
+        border-radius: 12px;
+        padding: 1rem 1.25rem;
+        font-family: ui-monospace, monospace;
+        font-size: 1.15rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+    }
+    .copy-btn { cursor: pointer; color: var(--accent); font-weight: 600; }
+    .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1rem 0; }
+    .mail-list { max-height: 480px; overflow-y: auto; }
+    .mail-item {
+        padding: 0.85rem 1rem;
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+        transition: background 0.15s;
+    }
+    .mail-item:hover { background: rgba(34,211,238,0.06); }
+    .mail-item .from { font-weight: 600; }
+    .mail-item .subject { color: var(--accent); }
+    .mail-item .date { color: var(--muted); font-size: 0.8rem; float: right; }
+    .empty { text-align: center; color: var(--muted); padding: 3rem 1rem; }
+    .detail {
+        background: #0f172a;
+        border-radius: 12px;
+        padding: 1.25rem;
+        margin-top: 1rem;
+    }
+    .mode-toggle { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+    .rows { display: flex; flex-direction: column; gap: 0.75rem; }
+    .row-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
+</style>
+{% endblock %}
 
-    <div class="header">
-        <div class="header-left">
-            <div class="logo">THUNXTEMP</div>
-            <span class="logo-badge">ULTRA</span>
-        </div>
-        <div class="toggle-wrap">
-            <span class="label">Single</span>
-            <div class="toggle-switch active" id="modeToggle" onclick="toggleMode()">
-                <div class="knob"></div>
-            </div>
-            <span class="label">Multi</span>
-        </div>
+{% block content %}
+<div class="hero">
+    <h1>Instant Temporary Email</h1>
+    <p>Create a disposable address on <strong>workmail.bond</strong> in one click. No signup. Auto-refresh every 5 seconds.</p>
+    <span class="badge">Privacy First · Fast Refresh · Custom Domain</span>
+</div>
+
+<div class="card">
+    <div class="mode-toggle">
+        <span>Single Inbox</span>
+        <button class="btn btn-secondary" id="modeBtn" onclick="toggleMode()">Switch to Multi</button>
     </div>
 
-    <div class="main">
-        <div class="single-mode show" id="singleMode">
-            <div class="single-card">
-                <div class="input-row">
-                    <input type="text" id="singlePrefix" value="thunx" placeholder="username" oninput="autoDetectDomain('singlePrefix')">
-                    <span class="at">@</span>
-                    <select id="singleDomain"></select>
-                </div>
-                <div class="btn-row">
-                    <button class="btn btn-primary" onclick="createSingleEmail()">🚀 Create</button>
-                    <button class="btn btn-secondary" onclick="randomSinglePrefix()">🎲 Random</button>
-                    <button class="btn btn-secondary" onclick="refreshSingleInbox()">🔄 Refresh</button>
-                </div>
-                <div class="single-email-box" id="singleEmailDisplay">
-                    <span style="color:#3a4a6a;font-weight:400;">Your inbox awaits</span>
-                    <span class="copy-badge" onclick="copySingleEmail()" style="opacity:0.2;pointer-events:none;">📋 Copy</span>
-                </div>
-                <div class="single-inbox" id="singleInbox">
-                    <div class="empty-inbox">📭 No emails yet</div>
-                </div>
-            </div>
+    <!-- Single Mode -->
+    <div id="singleMode">
+        <div class="controls">
+            <input type="text" id="prefix" value="user" placeholder="username" style="flex:1;padding:0.7rem;border-radius:10px;border:1px solid var(--border);background:#0f172a;color:white;">
+            <span style="align-self:center;color:var(--muted);">@ workmail.bond</span>
+            <button class="btn" onclick="generate()">Generate</button>
+            <button class="btn btn-secondary" onclick="randomPrefix()">Random</button>
         </div>
-
-        <div class="multi-mode" id="multiMode">
-            <div id="emailRows"></div>
+        <div class="email-display" id="emailDisplay">
+            <span id="currentEmail">Click Generate to create an address</span>
+            <span class="copy-btn" onclick="copyEmail()">Copy</span>
         </div>
+        <div style="margin:1rem 0;display:flex;gap:0.75rem;">
+            <button class="btn btn-secondary" onclick="refresh()">Refresh Now</button>
+            <span id="status" style="align-self:center;color:var(--muted);font-size:0.85rem;">Auto-refresh every 5s</span>
+        </div>
+        <div class="mail-list" id="inbox"></div>
+        <div id="detail"></div>
     </div>
 
-    <script>
-    const DOMAINS = [
-        "ubaymail.click",
-        "wizersteam.xyz",
-        "greenlandy.cfd",
-        "spotubez.best",
-        "whereyouare.lol",
-        "investincoin.beer",
-        "wondershare.click",
-        "ridein.beer",
-        "eatdrink.rest",
-        "powertoys.homes",
-        "shipwithus.xyz",
-        "yourmain.club",
-        "darkthunx.click",
-        "blackvip.lol",
-        "thunxshadow.xyz",
-        "zonemart.club",
-        "flipcarry.click",
-        "carewisely.biz",
-        "walkart.cfd",
-        "happyworkers.autos",
-        "treesgrow.homes",
-        "awesomstyle.quest",
-        "doordashi.baby",
-        "tigershows.xyz",
-        "researchteam.forum",
-        "teamwater.blog",
-        "seafood.pics",
-        "lionezz.monster",
-        "brandly.sbs"
-    ];
-    
-    const AUTO_DOMAIN = "ridein.beer";
-    let isMultiMode = true;
-    const ROWS = 5;
-    const state = [];
-    let singleState = { prefix: 'thunx', domain: AUTO_DOMAIN, email: '', inbox: [] };
-    let openDetail = { row: null, msgId: null };
-    
-    for (let i = 0; i < ROWS; i++) {
-        state.push({ prefix: 'thunx'+(i+1), domain: AUTO_DOMAIN, email: '', inbox: [], inboxOpen: false, mailCount: 0 });
+    <!-- Multi Mode (simplified) -->
+    <div id="multiMode" style="display:none;">
+        <p style="color:var(--muted);margin-bottom:1rem;">Watch up to 5 inboxes at once. Each refreshes automatically.</p>
+        <div class="rows" id="multiRows"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DOMAIN = "workmail.bond";
+let mode = "single";
+let email = "";
+let interval = null;
+
+function toggleMode() {
+    mode = mode === "single" ? "multi" : "single";
+    document.getElementById("singleMode").style.display = mode === "single" ? "block" : "none";
+    document.getElementById("multiMode").style.display = mode === "multi" ? "block" : "none";
+    document.getElementById("modeBtn").textContent = mode === "single" ? "Switch to Multi" : "Switch to Single";
+    if (mode === "multi") initMulti();
+}
+
+function generate() {
+    const prefix = document.getElementById("prefix").value.trim() || "user" + Math.floor(Math.random()*999);
+    email = prefix + "@" + DOMAIN;
+    document.getElementById("currentEmail").textContent = email;
+    refresh();
+    startAuto();
+}
+
+function randomPrefix() {
+    const words = ["shadow","neon","void","pulse","ghost","nova","apex","zen","orbit","flux"];
+    document.getElementById("prefix").value = words[Math.floor(Math.random()*words.length)] + Math.floor(Math.random()*9999);
+    generate();
+}
+
+function copyEmail() {
+    if (!email) return;
+    navigator.clipboard.writeText(email);
+    const el = document.querySelector(".copy-btn");
+    el.textContent = "Copied!";
+    setTimeout(() => el.textContent = "Copy", 1200);
+}
+
+async function refresh() {
+    if (!email) return;
+    document.getElementById("status").textContent = "Checking...";
+    try {
+        const res = await fetch(`/inbox?address=${encodeURIComponent(email)}`);
+        const mails = await res.json();
+        renderInbox(mails);
+        document.getElementById("status").textContent = "Auto-refresh every 5s · Last check just now";
+    } catch (e) {
+        document.getElementById("status").textContent = "Refresh failed – retrying";
     }
-    
-    function populateDomainSelects() {
-        const sel = document.getElementById('singleDomain');
-        sel.innerHTML = '';
-        DOMAINS.forEach(d => {
-            const opt = document.createElement('option');
-            opt.value = d;
-            opt.textContent = d;
-            sel.appendChild(opt);
-        });
-        sel.value = AUTO_DOMAIN;
+}
+
+function renderInbox(mails) {
+    const box = document.getElementById("inbox");
+    if (!mails || mails.length === 0) {
+        box.innerHTML = '<div class="empty">📭 No emails yet. Send something to this address.</div>';
+        return;
     }
-    populateDomainSelects();
-    
-    function toggleMode() {
-        const toggle = document.getElementById('modeToggle');
-        isMultiMode = !isMultiMode;
-        toggle.classList.toggle('active');
-        document.getElementById('singleMode').classList.toggle('show');
-        document.getElementById('multiMode').classList.toggle('show');
-        if (isMultiMode) renderRows();
-    }
-    
-    function ensureDomainOption(select, domain) {
-        if (!select || !domain) return;
-        let option = Array.from(select.options).find(o => o.value.toLowerCase() === domain.toLowerCase());
-        if (!option) {
-            option = document.createElement('option');
-            option.value = domain; option.textContent = domain; select.appendChild(option);
-        }
-        select.value = domain;
-    }
-    function parseFullAddress(value) {
-        const match = String(value || '').trim().match(/^([^\\s@]+)@([a-z0-9.-]+\\.[a-z]{2,})$/i);
-        return match ? { prefix: match[1], domain: match[2].toLowerCase() } : null;
-    }
-    function autoDetectDomain(inputId) {
-        const input = document.getElementById(inputId);
-        const parsed = parseFullAddress(input.value);
-        if (!parsed) return false;
-        input.value = parsed.prefix;
-        ensureDomainOption(document.getElementById('singleDomain'), parsed.domain);
-        singleState.prefix = parsed.prefix; singleState.domain = parsed.domain;
-        return true;
-    }
-    function autoDetectMultiDomain(index, value) {
-        const parsed = parseFullAddress(value);
-        if (!parsed) { state[index].prefix = value.trim(); return false; }
-        state[index].prefix = parsed.prefix; state[index].domain = parsed.domain;
-        const input = document.getElementById(`prefix-${index}`);
-        if (input) input.value = parsed.prefix;
-        ensureDomainOption(document.getElementById(`domain-${index}`), parsed.domain);
-        return true;
-    }
-    
-    function randomSinglePrefix() {
-        const prefixes = ["thunx","blackvip","shadow","dark","ghost","zero","neon","void","elite","kage","nyx","raven"];
-        document.getElementById('singlePrefix').value = prefixes[Math.floor(Math.random()*prefixes.length)] + Math.floor(Math.random()*999);
-        createSingleEmail();
-    }
-    
-    async function createSingleEmail() {
-        let raw = document.getElementById('singlePrefix').value.trim() || 'thunx';
-        let prefix = raw, domain = document.getElementById('singleDomain').value;
-        const parsed = parseFullAddress(raw);
-        if (parsed) {
-            prefix = parsed.prefix; domain = parsed.domain;
-            document.getElementById('singlePrefix').value = prefix;
-            ensureDomainOption(document.getElementById('singleDomain'), domain);
-        }
-        singleState.prefix = prefix;
-        singleState.domain = domain;
-        singleState.email = prefix + '@' + domain;
-        document.getElementById('singleEmailDisplay').innerHTML = `
-            <span style="color:#e8ecf8;font-weight:600;">${singleState.email}</span>
-            <span class="copy-badge" onclick="copySingleEmail()">📋 Copy</span>
-        `;
-        await refreshSingleInbox();
-    }
-    
-    function copySingleEmail() {
-        if (!singleState.email) return;
-        navigator.clipboard.writeText(singleState.email).then(() => {
-            const badge = document.querySelector('.single-email-box .copy-badge');
-            if (badge) { const orig = badge.textContent; badge.textContent = '✅ Copied!'; setTimeout(() => badge.textContent = orig, 1200); }
-        });
-    }
-    
-    async function refreshSingleInbox() {
-        if (!singleState.email) return;
-        try {
-            const res = await fetch(`/inbox?address=${encodeURIComponent(singleState.email)}`);
-            const mails = await res.json();
-            singleState.inbox = mails || [];
-            let html = '';
-            if (singleState.inbox.length === 0) {
-                html = '<div class="empty-inbox">📭 No emails yet</div>';
-            } else {
-                singleState.inbox.forEach(m => {
-                    html += `<div class="mail-item" onclick="viewSingleMessage('${m.id}')">
-                        <span class="from">${m.from}</span>
-                        <span class="date">${m.date}</span><br>
-                        <span class="subj">${m.subject || '(no subject)'}</span>
-                    </div>`;
-                });
-            }
-            document.getElementById('singleInbox').innerHTML = html;
-        } catch(e) { console.error('Refresh error:', e); }
-    }
-    
-    async function viewSingleMessage(msgId) {
-        if (!singleState.email) return;
-        try {
-            const res = await fetch(`/message/${msgId}?mailbox=${encodeURIComponent(singleState.email)}`);
-            const msg = await res.json();
-            const content = msg.body?.html || '<pre>' + (msg.body?.text || 'No content') + '</pre>';
-            const inboxDiv = document.getElementById('singleInbox');
-            inboxDiv.innerHTML = `
-                <div style="background:rgba(120,80,255,0.04);border:1px solid rgba(120,80,255,0.08);border-radius:10px;padding:14px;">
-                    <button onclick="refreshSingleInbox()" style="float:right;background:none;border:none;color:#7c50ff;cursor:pointer;font-family:'Inter',sans-serif;font-size:0.65em;">✕ Close</button>
-                    <div style="color:#facc15;font-weight:700;font-size:1em;margin-bottom:3px;">${msg.subject || 'No Subject'}</div>
-                    <div style="color:#6a8aaa;font-size:0.7em;margin-bottom:8px;">From: ${msg.from}  •  ${msg.date}</div>
-                    <div style="color:#b0c4e8;font-size:0.8em;line-height:1.5;background:rgba(0,0,0,0.2);padding:12px 14px;border-radius:6px;max-height:280px;overflow-y:auto;">${content}</div>
-                </div>
-            `;
-            fetch('/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({email: singleState.email, message: msg}) });
-        } catch(e) { console.error('View error:', e); }
-    }
-    
-    function renderRows() {
-        const container = document.getElementById('emailRows');
-        let html = '';
-        for (let i = 0; i < ROWS; i++) {
-            const s = state[i];
-            const badge = s.mailCount > 0 ? `<span class="badge-count">${s.mailCount}</span>` : '';
-            const emailDisplay = s.email ? `<span class="email-display active">${s.email}</span>` : `<span class="email-display">✨ create</span>`;
-            const inboxClass = s.inboxOpen ? 'open' : '';
-            let inboxHtml = '';
-            if (s.inbox.length === 0) {
-                inboxHtml = `<div class="empty-inbox-mini">📭 No emails</div>`;
-            } else {
-                s.inbox.forEach(m => {
-                    inboxHtml += `<div class="mail-item-mini" onclick="viewMultiMessageInline(${i}, '${m.id}')">
-                        <span class="from">${m.from}</span>
-                        <span class="subj">${m.subject || '(no subj)'}</span>
-                        <span class="date">${m.date}</span>
-                    </div>`;
-                });
-            }
-            
-            const detailOpen = (openDetail.row === i);
-            const detailHtml = detailOpen ? `<div class="email-detail open" id="detail-${i}">
-                <button class="detail-close" onclick="closeDetail(${i})">✕ Close</button>
-                <div class="detail-subject" id="detail-subject-${i}">Loading...</div>
-                <div class="detail-meta" id="detail-meta-${i}"></div>
-                <div class="detail-body" id="detail-body-${i}"></div>
-            </div>` : `<div class="email-detail" id="detail-${i}"></div>`;
-            
-            html += `
-                <div class="email-row" id="row-${i}">
-                    <input class="prefix-input" id="prefix-${i}" value="${s.prefix}" placeholder="username or full email" oninput="autoDetectMultiDomain(${i}, this.value)" onchange="updatePrefix(${i}, this.value)">
-                    <select class="domain-select" id="domain-${i}" onchange="updateDomain(${i}, this.value)"></select>
-                    <div class="email-display">${emailDisplay}</div>
-                    <div class="row-actions">
-                        <button class="btn-sm btn-create" onclick="createMultiEmail(${i})">🚀</button>
-                        <button class="btn-sm btn-random" onclick="randomMultiPrefix(${i})">🎲</button>
-                        <button class="btn-sm btn-refresh" onclick="refreshMultiInbox(${i})">🔄</button>
-                        <button class="btn-sm btn-copy" onclick="copyMultiEmail(${i})">📋</button>
-                        <button class="toggle-inbox-btn" onclick="toggleMultiInbox(${i})">📬 ${badge}</button>
-                    </div>
-                    <div class="row-inbox ${inboxClass}" id="inbox-${i}">
-                        ${inboxHtml}
-                    </div>
-                    ${detailHtml}
-                </div>
-            `;
-        }
-        container.innerHTML = html;
-        
-        for (let i = 0; i < ROWS; i++) {
-            const sel = document.getElementById(`domain-${i}`);
-            if (sel) {
-                sel.innerHTML = '';
-                DOMAINS.forEach(d => {
-                    const opt = document.createElement('option');
-                    opt.value = d;
-                    opt.textContent = d;
-                    sel.appendChild(opt);
-                });
-                sel.value = state[i].domain || AUTO_DOMAIN;
-            }
-        }
-    }
-    
-    function updatePrefix(index, val) { state[index].prefix = val.trim() || 'thunx'; }
-    function updateDomain(index, val) { state[index].domain = val; }
-    
-    function randomMultiPrefix(index) {
-        const prefixes = ["thunx","blackvip","shadow","dark","ghost","zero","neon","void","elite","kage","nyx","raven","sable","onyx","dusk"];
-        const p = prefixes[Math.floor(Math.random()*prefixes.length)] + Math.floor(Math.random()*999);
-        state[index].prefix = p;
-        document.getElementById(`prefix-${index}`).value = p;
-        createMultiEmail(index);
-    }
-    
-    async function createMultiEmail(index) {
-        const s = state[index];
-        const input = document.getElementById(`prefix-${index}`);
-        const parsed = parseFullAddress(input ? input.value : s.prefix);
-        const domainSel = document.getElementById(`domain-${index}`);
-        if (parsed) {
-            s.prefix = parsed.prefix; s.domain = parsed.domain;
-            if (input) input.value = parsed.prefix;
-            if (domainSel) ensureDomainOption(domainSel, parsed.domain);
-        } else {
-            if (domainSel) s.domain = domainSel.value;
-            s.prefix = (input ? input.value : s.prefix).trim() || 'thunx';
-        }
-        s.email = s.prefix + '@' + s.domain;
-        renderRows();
-        await refreshMultiInbox(index);
-    }
-    
-    function copyMultiEmail(index) {
-        const s = state[index];
-        if (!s.email) return;
-        navigator.clipboard.writeText(s.email).then(() => {
-            const row = document.getElementById(`row-${index}`);
-            if (row) {
-                row.style.borderColor = '#4ade80';
-                setTimeout(() => row.style.borderColor = '', 1000);
-            }
-        });
-    }
-    
-    async function refreshMultiInbox(index) {
-        const s = state[index];
-        if (!s.email) return;
-        try {
-            const res = await fetch(`/inbox?address=${encodeURIComponent(s.email)}`);
-            const mails = await res.json();
-            s.inbox = mails || [];
-            s.mailCount = s.inbox.length;
-            renderRows();
-            if (s.inboxOpen) document.getElementById(`inbox-${index}`)?.classList.add('open');
-            if (openDetail.row === index && openDetail.msgId) {
-                await loadDetail(index, openDetail.msgId);
-            }
-        } catch(e) { console.error('Refresh error:', e); }
-    }
-    
-    function toggleMultiInbox(index) {
-        const s = state[index];
-        s.inboxOpen = !s.inboxOpen;
-        renderRows();
-        if (s.inboxOpen) document.getElementById(`inbox-${index}`)?.classList.add('open');
-    }
-    
-    async function viewMultiMessageInline(index, msgId) {
-        const s = state[index];
-        if (!s.email) return;
-        if (openDetail.row === index && openDetail.msgId === msgId) {
-            closeDetail(index);
-            return;
-        }
-        openDetail.row = index;
-        openDetail.msgId = msgId;
-        await loadDetail(index, msgId);
-    }
-    
-    async function loadDetail(index, msgId) {
-        const s = state[index];
-        try {
-            const res = await fetch(`/message/${msgId}?mailbox=${encodeURIComponent(s.email)}`);
-            const msg = await res.json();
-            fetch('/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({email: s.email, message: msg}) });
-            const content = msg.body?.html || '<pre>' + (msg.body?.text || 'No content') + '</pre>';
-            const detailDiv = document.getElementById(`detail-${index}`);
-            if (detailDiv) {
-                detailDiv.className = 'email-detail open';
-                detailDiv.innerHTML = `
-                    <button class="detail-close" onclick="closeDetail(${index})">✕ Close</button>
-                    <div class="detail-subject">${msg.subject || 'No Subject'}</div>
-                    <div class="detail-meta">From: ${msg.from}  •  ${msg.date}</div>
-                    <div class="detail-body">${content}</div>
-                `;
-            }
-            detailDiv?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } catch(e) { console.error('Detail load error:', e); }
-    }
-    
-    function closeDetail(index) {
-        const detailDiv = document.getElementById(`detail-${index}`);
-        if (detailDiv) {
-            detailDiv.className = 'email-detail';
-            detailDiv.innerHTML = '';
-        }
-        if (openDetail.row === index) {
-            openDetail.row = null;
-            openDetail.msgId = null;
-        }
-    }
-    
-    // Faster refresh — 1.5 seconds
-    setInterval(() => {
-        if (isMultiMode) {
-            for (let i = 0; i < ROWS; i++) {
-                if (state[i].email) refreshMultiInbox(i);
-            }
-        } else {
-            if (singleState.email) refreshSingleInbox();
-        }
-    }, 1500);
-    
-    renderRows();
-    setTimeout(() => {
-        createSingleEmail();
-        for (let i = 0; i < ROWS; i++) createMultiEmail(i);
-    }, 400);
-    </script>
-</body>
-</html>
+    box.innerHTML = mails.map(m => `
+        <div class="mail-item" onclick="viewMessage('${m.id}')">
+            <span class="date">${m.date ? new Date(m.date).toLocaleString() : ''}</span>
+            <div class="from">${m.from || 'Unknown'}</div>
+            <div class="subject">${m.subject || '(no subject)'}</div>
+        </div>
+    `).join("");
+}
+
+async function viewMessage(id) {
+    const res = await fetch(`/message/${id}?mailbox=${encodeURIComponent(email)}`);
+    const msg = await res.json();
+    const body = msg.body?.html || `<pre>${msg.body?.text || 'No content'}</pre>`;
+    document.getElementById("detail").innerHTML = `
+        <div class="detail">
+            <button class="btn btn-secondary" onclick="document.getElementById('detail').innerHTML=''; refresh();" style="float:right;">Close</button>
+            <h3 style="margin-bottom:0.5rem;">${msg.subject || 'No Subject'}</h3>
+            <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">From: ${msg.from} · ${msg.date}</p>
+            <div>${body}</div>
+        </div>
+    `;
+}
+
+function startAuto() {
+    if (interval) clearInterval(interval);
+    interval = setInterval(refresh, 5000);
+}
+
+// Multi mode (basic)
+let multi = [];
+function initMulti() {
+    multi = Array.from({length:5}, (_,i) => ({email: `box${i+1}@${DOMAIN}`, mails:[]}));
+    renderMulti();
+    multi.forEach((m,i) => {
+        setInterval(() => refreshMulti(i), 5000 + i*400); // slight stagger
+    });
+}
+function renderMulti() {
+    document.getElementById("multiRows").innerHTML = multi.map((m,i) => `
+        <div class="row-card">
+            <strong>${m.email}</strong>
+            <button class="btn btn-secondary" style="margin-left:0.5rem;padding:0.3rem 0.7rem;" onclick="copyMulti(${i})">Copy</button>
+            <div id="minbox-${i}" style="margin-top:0.5rem;font-size:0.9rem;color:var(--muted);">Loading...</div>
+        </div>
+    `).join("");
+}
+async function refreshMulti(i) {
+    const res = await fetch(`/inbox?address=${encodeURIComponent(multi[i].email)}`);
+    const mails = await res.json();
+    document.getElementById(`minbox-${i}`).textContent = mails.length ? `${mails.length} message(s)` : "Empty";
+}
+function copyMulti(i) { navigator.clipboard.writeText(multi[i].email); }
+
+// Auto start with a random address
+setTimeout(() => { randomPrefix(); }, 300);
+</script>
+{% endblock %}

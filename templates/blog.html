@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Blog – Temporary Email Guides | workmail.bond{% endblock %}
+{% block content %}
+<div class="hero">
+    <h1>Blog</h1>
+    <p>Guides, tips, and insights about temporary email and online privacy</p>
+</div>
+<div style="display:grid;gap:1.25rem;">
+    {% for post in posts %}
+    <a href="/blog/{{ post.slug }}" class="card" style="text-decoration:none;color:inherit;display:block;transition:border-color 0.2s;">
+        <h2 style="font-size:1.25rem;margin-bottom:0.4rem;">{{ post.title }}</h2>
+        <p style="color:var(--muted);">{{ post.excerpt }}</p>
+    </a>
+    {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }} | workmail.bond Blog{% endblock %}
+{% block meta %}{{ post.excerpt }}{% endblock %}
+{% block content %}
+<article class="card" style="max-width:800px;margin:0 auto;">
+    <p style="color:var(--muted);font-size:0.85rem;margin-bottom:0.5rem;"><a href="/blog" style="color:var(--accent);">← Blog</a></p>
+    <h1 style="font-family:'Outfit',sans-serif;font-size:1.8rem;margin-bottom:1rem;">{{ post.title }}</h1>
+    <div style="line-height:1.75;">{{ post.content|safe }}</div>
+    <p style="margin-top:2rem;"><a href="/" class="btn">Create a Temp Email Now</a></p>
+</article>
+{% endblock %}
